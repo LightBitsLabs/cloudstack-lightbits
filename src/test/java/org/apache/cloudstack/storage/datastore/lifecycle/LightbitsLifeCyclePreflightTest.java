@@ -156,11 +156,50 @@ class LightbitsLifeCyclePreflightTest {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> lc.preflight(dsInfos("lightbits://h/default?environment=cs1", "jwt")));
         assertTrue(e.getMessage().contains("cannot access Lightbits project"), e.getMessage());
+        assertTrue(e.getMessage().contains("refused the token"), e.getMessage());
         assertTrue(e.getMessage().contains("project-admin"), e.getMessage());
+        assertFalse(e.getMessage().contains("no API endpoint answered"), e.getMessage());
     }
 
     @Test
-    void preflightRejectsUnreachableClusterWithActionableMessage() {
+    void preflightNamesTheNetworkWhenNoEndpointAnswers() throws Exception {
+        int closed;
+        try (java.net.ServerSocket s = new java.net.ServerSocket(0)) {
+            closed = s.getLocalPort();
+        }
+        lc.setClientFactory(cfg -> new LightbitsApiClient(
+                "http://localhost:" + closed, cfg.getJwt(), cfg.getProject(),
+                java.net.http.HttpClient.newHttpClient(), 1));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> lc.preflight(dsInfos("lightbits://h/default?environment=cs1", "jwt")));
+        assertTrue(e.getMessage().contains("no API endpoint answered"), e.getMessage());
+        assertTrue(e.getMessage().contains("the token was not checked"), e.getMessage());
+        assertFalse(e.getMessage().contains("refused the token"), e.getMessage());
+        assertFalse(e.getMessage().contains("credentials"), e.getMessage());
+    }
+
+    @Test
+    void preflightNamesTheProjectWhenTheClusterHasNone() {
+        wm.stubFor(get(urlPathEqualTo("/api/v2/projects/default/volumes"))
+                .willReturn(aResponse().withStatus(404).withBody("{\"message\":\"not found\"}")));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> lc.preflight(dsInfos("lightbits://h/default?environment=cs1", "jwt")));
+        assertTrue(e.getMessage().contains("no such project"), e.getMessage());
+        assertFalse(e.getMessage().contains("refused the token"), e.getMessage());
+    }
+
+    @Test
+    void preflightNamesAClusterErrorAsSuch() {
+        wm.stubFor(get(urlPathEqualTo("/api/v2/projects/default/volumes"))
+                .willReturn(aResponse().withStatus(503).withBody("unavailable")));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> lc.preflight(dsInfos("lightbits://h/default?environment=cs1", "jwt")));
+        assertTrue(e.getMessage().contains("answered with an error (HTTP 503)"), e.getMessage());
+        assertFalse(e.getMessage().contains("refused the token"), e.getMessage());
+    }
+
+    @Test
+    void preflightRejectsARefusedTokenWithoutPrintingIt() {
         wm.stubFor(get(urlPathEqualTo("/api/v2/projects/default/volumes"))
                 .willReturn(aResponse().withStatus(401).withBody("denied")));
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,

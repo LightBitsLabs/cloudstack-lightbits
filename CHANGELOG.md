@@ -6,11 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Changed
+- A pool registration that fails at the first API call now says why: no API endpoint answered
+  (check the addresses, the network and the TLS fingerprint; the token was not checked), the
+  cluster refused the token, the cluster has no such project, or the cluster answered with an
+  error. It no longer says "with the supplied credentials" when the cluster could not be reached.
 - When a VM starts, each of its volumes' NQN ACL is set to the VM's host alone; NQNs of other
   hosts, including any added by hand on the cluster, are removed (with `ipAcl=true`, the IP ACL
   follows). Attach to a running VM and live migration still add the host and keep the others,
   and so does a start for which the plugin cannot read the VM (it logs "granting without removing
   other hosts").
+
+### Known limitations
+- Attaches and live migrations take longer while a Lightbits node is down (in the lab, up to
+  about 15 seconds more per attach); none fails. See
+  [docs/known-limitations-and-issues.md](docs/known-limitations-and-issues.md).
 
 ### Known issues
 - A management server stop during a live migration can leave the previous host in the volumes'

@@ -31,6 +31,11 @@ what was known at each release.
   attach, VM start or migration. To apply it at once, detach and attach the volume, stop and
   start (or migrate) the VM, or combine the change with a size increase (INSTALL.md, "QoS
   policy").
+- **Attaches and live migrations are slower while a Lightbits node is down.** Before an attach,
+  the host connects to the cluster's paths, which waits on the missing node. In the lab, with
+  one node of three cut off, an attach took up to about 15 seconds longer and a live migration
+  about 22 seconds instead of 4 to 6. No operation failed, and the times return to normal once
+  the node is back.
 - **Volume statistics pause for a minute after a failed read.** If the Lightbits API does not
   answer, the plugin stops reading that pool's statistics for 60 seconds and reports the last
   figures; a volume with no earlier figure reports an error for that round. Running VMs and

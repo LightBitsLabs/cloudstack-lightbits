@@ -30,6 +30,7 @@ import org.apache.cloudstack.engine.subsystem.api.storage.PrimaryDataStoreLifeCy
 import org.apache.cloudstack.engine.subsystem.api.storage.PrimaryDataStoreParameters;
 import org.apache.cloudstack.engine.subsystem.api.storage.ZoneScope;
 import org.apache.cloudstack.storage.datastore.client.LightbitsApiClient;
+import org.apache.cloudstack.storage.datastore.client.LightbitsApiException;
 import org.apache.cloudstack.storage.datastore.db.StoragePoolDetailsDao;
 import org.apache.cloudstack.storage.datastore.util.LightbitsPoolConfig;
 import org.apache.cloudstack.storage.datastore.util.LightbitsUtil;
@@ -147,6 +148,36 @@ public class LightbitsPrimaryDataStoreLifeCycle implements PrimaryDataStoreLifeC
      * needs the Spring-wired managed context, so it is exercised by the live/Marvin
      * tests rather than unit tests. This method isolates the unit-testable logic.
      */
+    /**
+     * The registration error, worded by cause: a cluster that did not answer points the operator at the
+     * network, a refused token at the token, a missing project at the project name.
+     */
+    static String projectAccessError(LightbitsPoolConfig cfg, RuntimeException e) {
+        String head = "cannot access Lightbits project '" + cfg.getProject() + "' at " + cfg.apiEndpoint() + ": ";
+        if (!(e instanceof LightbitsApiException)) {
+            return head + e.getMessage();
+        }
+        LightbitsApiException api = (LightbitsApiException) e;
+        switch (api.getKind()) {
+            case AUTH:
+                return head + "the cluster refused the token (HTTP " + api.getHttpStatus() + "): " + e.getMessage()
+                        + ": check the JWT is a project-admin token for this project";
+            case NOT_FOUND:
+                return head + "the cluster has no such project (HTTP 404): " + e.getMessage()
+                        + ": check the project name in the URL";
+            case TRANSIENT:
+                if (api.getHttpStatus() < 0) {
+                    return head + "no API endpoint answered: " + e.getMessage()
+                            + ": check the addresses and port in the URL, that they are reachable from the management"
+                            + " server, and the TLS fingerprint; the token was not checked";
+                }
+                return head + "the cluster answered with an error (HTTP " + api.getHttpStatus() + "): " + e.getMessage()
+                        + ": check the cluster's health and try again";
+            default:
+                return head + e.getMessage();
+        }
+    }
+
     public PreflightResult preflight(Map<String, Object> dsInfos) {
         String url = (String) dsInfos.get("url");
         @SuppressWarnings("unchecked")
@@ -167,9 +198,7 @@ public class LightbitsPrimaryDataStoreLifeCycle implements PrimaryDataStoreLifeC
             LOG.info("Lightbits: verified access to project '{}'{}", cfg.getProject(),
                     projectUuid == null ? "" : " (uuid=" + projectUuid + ")");
         } catch (RuntimeException e) {
-            throw new IllegalArgumentException("cannot access Lightbits project '" + cfg.getProject()
-                    + "' at " + cfg.apiEndpoint() + " with the supplied credentials: " + e.getMessage()
-                    + ": check the JWT is a project-admin token for this project and that the project exists");
+            throw new IllegalArgumentException(projectAccessError(cfg, e));
         }
 
         refuseEnvironmentInUseElsewhere(cfg, client);
