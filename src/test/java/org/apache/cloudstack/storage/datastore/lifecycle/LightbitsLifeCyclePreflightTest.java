@@ -179,6 +179,16 @@ class LightbitsLifeCyclePreflightTest {
     }
 
     @Test
+    void aBrokenAnswerIsNotReportedAsAnUncheckedToken() {
+        wm.stubFor(get(urlPathEqualTo("/api/v2/projects/default/volumes"))
+                .willReturn(aResponse().withFault(com.github.tomakehurst.wiremock.http.Fault.CONNECTION_RESET_BY_PEER)));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> lc.preflight(dsInfos("lightbits://h/default?environment=cs1", "jwt")));
+        assertTrue(e.getMessage().contains("no complete answer"), e.getMessage());
+        assertFalse(e.getMessage().contains("the token was not checked"), e.getMessage());
+    }
+
+    @Test
     void preflightNamesTheProjectWhenTheClusterHasNone() {
         wm.stubFor(get(urlPathEqualTo("/api/v2/projects/default/volumes"))
                 .willReturn(aResponse().withStatus(404).withBody("{\"message\":\"not found\"}")));

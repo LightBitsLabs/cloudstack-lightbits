@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 - A pool registration that fails at the first API call now says why: no API endpoint answered
   (check the addresses, the network and the TLS fingerprint; the token was not checked), the
-  cluster refused the token, the cluster has no such project, or the cluster answered with an
+  connection broke or timed out after the request was sent, the cluster refused the token, the cluster has no such project, or the cluster answered with an
   error. It no longer says "with the supplied credentials" when the cluster could not be reached.
 - When a VM starts, each of its volumes' NQN ACL is set to the VM's host alone; NQNs of other
   hosts, including any added by hand on the cluster, are removed (with `ipAcl=true`, the IP ACL

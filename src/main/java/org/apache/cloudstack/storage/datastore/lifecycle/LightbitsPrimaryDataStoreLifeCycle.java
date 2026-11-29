@@ -166,10 +166,15 @@ public class LightbitsPrimaryDataStoreLifeCycle implements PrimaryDataStoreLifeC
                 return head + "the cluster has no such project (HTTP 404): " + e.getMessage()
                         + ": check the project name in the URL";
             case TRANSIENT:
-                if (api.getHttpStatus() < 0) {
+                if (api.isNeverSent()) {
                     return head + "no API endpoint answered: " + e.getMessage()
                             + ": check the addresses and port in the URL, that they are reachable from the management"
                             + " server, and the TLS fingerprint; the token was not checked";
+                }
+                if (api.getHttpStatus() < 0) {
+                    return head + "no complete answer from the API (the connection broke or timed out after the request"
+                            + " was sent): " + e.getMessage() + ": check the network to the cluster and the cluster's health,"
+                            + " and try again";
                 }
                 return head + "the cluster answered with an error (HTTP " + api.getHttpStatus() + "): " + e.getMessage()
                         + ": check the cluster's health and try again";
