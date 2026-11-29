@@ -10,3 +10,7 @@ target/
 .settings/
 *.log
 .DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
