@@ -172,9 +172,9 @@ public class LightbitsPrimaryDataStoreLifeCycle implements PrimaryDataStoreLifeC
                             + " server, and the TLS fingerprint; the token was not checked";
                 }
                 if (api.getHttpStatus() < 0) {
-                    return head + "no complete answer from the API (the connection broke or timed out after the request"
-                            + " was sent): " + e.getMessage() + ": check the network to the cluster and the cluster's health,"
-                            + " and try again";
+                    return head + "no complete answer from the API (a request reached an endpoint, but the connection"
+                            + " broke, timed out or the cluster answered with an error): " + e.getMessage() + ": check the"
+                            + " network to the cluster and the cluster's health, and try again";
                 }
                 return head + "the cluster answered with an error (HTTP " + api.getHttpStatus() + "): " + e.getMessage()
                         + ": check the cluster's health and try again";

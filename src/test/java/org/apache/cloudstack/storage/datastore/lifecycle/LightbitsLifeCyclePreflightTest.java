@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.apache.cloudstack.storage.datastore.client.LightbitsApiClient;
@@ -186,6 +187,24 @@ class LightbitsLifeCyclePreflightTest {
                 () -> lc.preflight(dsInfos("lightbits://h/default?environment=cs1", "jwt")));
         assertTrue(e.getMessage().contains("no complete answer"), e.getMessage());
         assertFalse(e.getMessage().contains("the token was not checked"), e.getMessage());
+    }
+
+    @Test
+    void anEndpointThatAnsweredIsNotHiddenByALaterRefusedConnection() throws Exception {
+        int closed;
+        try (java.net.ServerSocket s = new java.net.ServerSocket(0)) {
+            closed = s.getLocalPort();
+        }
+        wm.stubFor(get(urlPathEqualTo("/api/v2/projects/default/volumes"))
+                .willReturn(aResponse().withStatus(503).withBody("unavailable")));
+        // the answering endpoint first, the refusing one last: the last failure is the refused connection
+        lc.setClientFactory(cfg -> new LightbitsApiClient(
+                List.of("http://localhost:" + wm.port(), "http://localhost:" + closed), cfg.getJwt(), cfg.getProject(),
+                java.net.http.HttpClient.newHttpClient(), 1));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> lc.preflight(dsInfos("lightbits://h/default?environment=cs1", "jwt")));
+        assertFalse(e.getMessage().contains("the token was not checked"), e.getMessage());
+        assertTrue(e.getMessage().contains("an earlier attempt reached an endpoint"), e.getMessage());
     }
 
     @Test
