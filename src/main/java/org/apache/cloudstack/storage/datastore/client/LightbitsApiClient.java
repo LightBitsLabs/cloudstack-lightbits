@@ -1415,7 +1415,7 @@ public class LightbitsApiClient {
                 sleep(retryBackoffMillis * round);
             }
         }
-        if (last.isNeverSent() && reached != null) {
+        if (last != null && last.isNeverSent() && reached != null) {
             // the last attempt never left the host, but an earlier one reached an endpoint: the
             // failure as a whole is not "never sent"
             throw new LightbitsApiException(Kind.TRANSIENT, last.getMessage() + "; an earlier attempt reached an endpoint: "
