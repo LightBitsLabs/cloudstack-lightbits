@@ -526,10 +526,13 @@ class LightbitsNvmeHost {
      * Wait, within {@code deadline}, until the port's live paths with the keys carry every
      * namespace the old path {@code old} carries. A new controller is made before the kernel has
      * scanned its namespaces; disconnecting the old path first could leave a namespace with no path
-     * for a moment, and the kernel then removes the device a VM uses.
+     * for a moment, and the kernel then removes the device a VM uses. Both sides are read again on
+     * each poll, so a namespace attached to the old path during the wait counts too. A namespace
+     * attached between the last check and the disconnect is not covered (the kernel scans new
+     * namespaces on its own); the window is a few milliseconds and is accepted, and the new path
+     * picks the namespace up at its own scan.
      */
     private boolean replacementHasNamespacesOf(Target t, List<Path> stale, Path old, long deadline) {
-        java.util.Set<String> needed = namespaceIds(old.controller);
         java.util.Set<String> staleNames = new java.util.HashSet<>();
         for (Path s : stale) {
             staleNames.add(s.controller);
@@ -541,7 +544,7 @@ class LightbitsNvmeHost {
                     covered.addAll(namespaceIds(p.controller));
                 }
             }
-            if (covered.containsAll(needed)) {
+            if (covered.containsAll(namespaceIds(old.controller))) {
                 return true;
             }
             if (millisLeft(deadline) <= 0) {

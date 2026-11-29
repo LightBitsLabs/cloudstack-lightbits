@@ -436,7 +436,7 @@ its current controller key) is replaced without a pause in I/O: the agent first 
 path to the same port with the keys, waits until the new path carries every volume the old
 one does, then disconnects the old one; the kernel's NVMe multipath keeps the volumes on the
 other paths meanwhile. An old path the agent could not drop within the connect's time is
-kept, and the next connect drops it. If the new path cannot be made (for
+kept, and the next connect retries the move (the agent log says so each time). If the new path cannot be made (for
 example, enforcement is on and the cluster does not have the new key yet), the old path is
 kept and the next connect tries again; the agent log says so. A path on a kernel without
 in-band authentication support cannot be checked and is left as it is.

@@ -760,6 +760,26 @@ class LightbitsNvmeHostTest {
     }
 
     @Test
+    void aNamespaceAttachedToTheOldPathDuringTheWaitIsWaitedForToo() {
+        String addr = "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9";
+        sys.controller("nvme1", addr, "live");
+        keys("nvme1", "none", "none");
+        sys.files.put("/sys/class/nvme/nvme1/nvme3c1n2/dev", "259:1");
+        sys.onConnect = () -> keyedReplacement("nvme6", addr);
+        sys.onSleep = () -> {
+            if (sys.slept == 1) {
+                sys.files.put("/sys/class/nvme/nvme6/nvme3c6n2/dev", "259:2");   // the first volume reaches the new path
+                sys.files.put("/sys/class/nvme/nvme1/nvme3c1n3/dev", "259:3");   // a volume attached meanwhile, old path only
+            } else {
+                sys.files.put("/sys/class/nvme/nvme6/nvme3c6n3/dev", "259:4");
+            }
+        };
+        assertTrue(host.connectDirect(List.of("10.0.0.1:8009"), 1000, endpoint -> List.of(target("10.0.0.1"))));
+        assertEquals(2, sys.slept, "waited for the volume attached during the wait as well");
+        assertEquals(List.of("nvme disconnect -d nvme1"), disconnects());
+    }
+
+    @Test
     void theOldPathIsKeptWhenTheNewOneHasNotItsNamespacesInTime() {
         String addr = "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9";
         sys.controller("nvme1", addr, "live");
