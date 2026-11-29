@@ -319,8 +319,7 @@ class LightbitsNvmeHost {
                     connected++;
                     List<Path> stale = withoutKeysOf(existing, t);
                     if (!stale.isEmpty()) {
-                        long remaining = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - sys.nanoTime());
-                        movePort(t, stale, liveKeyedPath(existing, stale), remaining);
+                        movePort(t, existing, stale, deadline);
                     }
                     continue;
                 }
@@ -383,8 +382,7 @@ class LightbitsNvmeHost {
             }
             List<Path> stale = withoutKeysOf(existing, t);
             if (!stale.isEmpty()) {
-                movePort(t, stale, liveKeyedPath(existing, stale),
-                        java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - sys.nanoTime()));
+                movePort(t, existing, stale, deadline);
                 moved++;
             }
         }
@@ -407,14 +405,27 @@ class LightbitsNvmeHost {
         return stale;
     }
 
-    /** The port already has a live path with the keys (an earlier move whose disconnect failed). */
-    private static boolean liveKeyedPath(List<Path> existing, List<Path> stale) {
+    /**
+     * The port has a live path with the keys now (an earlier move whose disconnect failed). The
+     * state is read again from sysfs rather than taken from the snapshot the ports were listed
+     * from: moving earlier ports can take a while, and a path that failed meanwhile must not
+     * count, or the old paths would be dropped with nothing live left on the port.
+     */
+    private boolean liveKeyedPath(List<Path> existing, List<Path> stale) {
         for (Path p : existing) {
-            if (!stale.contains(p) && p.live()) {
+            if (!stale.contains(p) && "live".equals(trimmed(sys.read("/sys/class/nvme/" + p.controller + "/state")))) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static String trimmed(String s) {
+        return s == null ? null : s.trim();
+    }
+
+    private long millisLeft(long deadline) {
+        return java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - sys.nanoTime());
     }
 
     /**
@@ -455,10 +466,12 @@ class LightbitsNvmeHost {
      * (lab: guest writes went on through the replacement of every path); without native multipath
      * nothing is moved. When the new path cannot
      * be made (for example the cluster enforces authentication and has not taken the new key yet),
-     * the old one is kept and the next connect tries again. {@code keyedPathExists}: the port has
-     * a path with the keys already (an earlier move whose disconnect failed), so only the old ones go.
+     * the old one is kept and the next connect tries again. When the port has a live path with the
+     * keys already (an earlier move whose disconnect failed), only the old ones go. Everything,
+     * the disconnects included, stays within {@code deadline} (the connect's shared time budget):
+     * old paths not reached in time are kept for the next connect.
      */
-    private void movePort(Target t, List<Path> stale, boolean keyedPathExists, long remainingMillis) {
+    private void movePort(Target t, List<Path> existing, List<Path> stale, long deadline) {
         if (!nativeMultipath()) {
             LOG.warn("Lightbits: path(s) {} to {} do not hold this host's current in-band authentication key(s), and are not"
                     + " moved in place: native NVMe multipath is off on this host (nvme_core.multipath), so disconnecting a"
@@ -466,7 +479,8 @@ class LightbitsNvmeHost {
                     + " while it runs no VMs, then reconnect it", stale, t);
             return;
         }
-        if (!keyedPathExists) {
+        if (!liveKeyedPath(existing, stale)) {
+            long remainingMillis = millisLeft(deadline);
             if (remainingMillis <= 0) {
                 LOG.warn("Lightbits: path(s) {} to {} do not hold this host's current in-band authentication key(s); not moved now"
                         + " (the connect's time ran out), the next connect tries again", stale, t);
@@ -482,7 +496,13 @@ class LightbitsNvmeHost {
             }
         }
         for (Path p : stale) {
-            Result r = sys.run(30_000, "nvme", "disconnect", "-d", p.controller);
+            long left = millisLeft(deadline);
+            if (left <= 0) {
+                LOG.warn("Lightbits: made a path to {} with this host's current in-band authentication key(s); the old path {}"
+                        + " is kept for now (the connect's time ran out), the next connect disconnects it", t, p.controller);
+                continue;
+            }
+            Result r = sys.run(Math.min(30_000, left), "nvme", "disconnect", "-d", p.controller);
             if (r.ok() && !sys.exists("/sys/class/nvme/" + p.controller)) {
                 LOG.info("Lightbits: moved {} onto a new path with this host's current in-band authentication key(s);"
                         + " disconnected the old path {}", t, p.controller);
