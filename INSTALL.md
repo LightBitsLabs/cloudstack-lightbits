@@ -439,6 +439,14 @@ example, enforcement is on and the cluster does not have the new key yet), the o
 kept and the next connect tries again; the agent log says so. A path on a kernel without
 in-band authentication support cannot be checked and is left as it is.
 
+The move needs the kernel's native NVMe multipath (`nvme_core.multipath=Y`, the default on
+EL8 and later). Without it, a volume's device hangs below a single path, and disconnecting
+that path would remove the device a VM uses, so nothing is moved: the agent log says so, and
+such a host is moved in maintenance (disconnect its Lightbits paths while it runs no VMs,
+then reconnect it). A host connect also moves nothing while the management server does not
+know the pool's cluster (its subsystem NQN could not be read); the pool's next connect on the
+host moves the paths instead.
+
 #### What two-way checks
 
 The host checks the cluster during the authentication the cluster asks for when a path

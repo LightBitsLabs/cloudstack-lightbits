@@ -569,6 +569,7 @@ class LightbitsNvmeHostTest {
     }
 
     private void keys(String ctrl, String hostKey, String ctrlKey) {
+        sys.files.put("/sys/module/nvme_core/parameters/multipath", "Y");
         sys.files.put("/sys/class/nvme/" + ctrl + "/dhchap_secret", hostKey);
         sys.files.put("/sys/class/nvme/" + ctrl + "/dhchap_ctrl_secret", ctrlKey);
     }
@@ -666,6 +667,31 @@ class LightbitsNvmeHostTest {
         assertEquals(1, host.movePathsInPlace(List.of(target("10.0.0.1"), target("10.0.0.2")), 1000));
         assertEquals(1, sys.fabrics.size(), "only the port the host had a path to");
         assertTrue(sys.fabrics.get(0).contains("traddr=10.0.0.1,") && sys.fabrics.get(0).endsWith(",duplicate_connect"));
+        assertEquals(List.of("nvme disconnect -d nvme1"), disconnects());
+    }
+
+    @Test
+    void nothingIsMovedWithoutNativeMultipath() {
+        sys.controller("nvme1", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme1", "none", "none");
+        sys.files.put("/sys/module/nvme_core/parameters/multipath", "N");   // a namespace hangs below its controller
+        assertTrue(host.connectDirect(List.of("10.0.0.1:8009"), 1000, endpoint -> List.of(target("10.0.0.1"))));
+        assertTrue(sys.fabrics.isEmpty());
+        assertTrue(disconnects().isEmpty(), "disconnecting would remove the device a VM uses");
+        sys.files.remove("/sys/module/nvme_core/parameters/multipath");     // unreadable: the same
+        assertEquals(1, host.movePathsInPlace(List.of(target("10.0.0.1")), 1000));
+        assertTrue(sys.fabrics.isEmpty());
+        assertTrue(disconnects().isEmpty());
+    }
+
+    @Test
+    void aKeyedPathThatIsNotLiveDoesNotReplaceTheOldOne() {
+        sys.controller("nvme1", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme1", "none", "none");
+        sys.controller("nvme4", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "connecting");
+        keys("nvme4", "DHHC-1:00:host:", "DHHC-1:00:ctrl:");
+        assertTrue(host.connectDirect(List.of("10.0.0.1:8009"), 1000, endpoint -> List.of(target("10.0.0.1"))));
+        assertEquals(1, sys.fabrics.size(), "a live path with the keys is made first");
         assertEquals(List.of("nvme disconnect -d nvme1"), disconnects());
     }
 

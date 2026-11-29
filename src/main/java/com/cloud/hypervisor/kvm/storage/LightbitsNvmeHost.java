@@ -320,7 +320,7 @@ class LightbitsNvmeHost {
                     List<Path> stale = withoutKeysOf(existing, t);
                     if (!stale.isEmpty()) {
                         long remaining = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - sys.nanoTime());
-                        movePort(t, stale, stale.size() < existing.size(), remaining);
+                        movePort(t, stale, liveKeyedPath(existing, stale), remaining);
                     }
                     continue;
                 }
@@ -383,7 +383,7 @@ class LightbitsNvmeHost {
             }
             List<Path> stale = withoutKeysOf(existing, t);
             if (!stale.isEmpty()) {
-                movePort(t, stale, stale.size() < existing.size(),
+                movePort(t, stale, liveKeyedPath(existing, stale),
                         java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - sys.nanoTime()));
                 moved++;
             }
@@ -405,6 +405,25 @@ class LightbitsNvmeHost {
             }
         }
         return stale;
+    }
+
+    /** The port already has a live path with the keys (an earlier move whose disconnect failed). */
+    private static boolean liveKeyedPath(List<Path> existing, List<Path> stale) {
+        for (Path p : existing) {
+            if (!stale.contains(p) && p.live()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The kernel's native NVMe multipath is on. Without it a namespace hangs below one controller,
+     * so disconnecting a controller removes the device a VM uses: paths are then never moved.
+     */
+    private boolean nativeMultipath() {
+        String mp = sys.read("/sys/module/nvme_core/parameters/multipath");
+        return mp != null && mp.trim().equalsIgnoreCase("Y");
     }
 
     private boolean lacks(Path p, String attribute, String key) {
@@ -433,12 +452,20 @@ class LightbitsNvmeHost {
      * Move a port onto a path with the current keys without a pause in I/O: make a second
      * controller to the same port with the keys ({@code duplicate_connect}), then disconnect the
      * old one; the kernel's native multipath keeps the namespaces on the other paths meanwhile
-     * (lab: guest writes went on through the replacement of every path). When the new path cannot
+     * (lab: guest writes went on through the replacement of every path); without native multipath
+     * nothing is moved. When the new path cannot
      * be made (for example the cluster enforces authentication and has not taken the new key yet),
      * the old one is kept and the next connect tries again. {@code keyedPathExists}: the port has
      * a path with the keys already (an earlier move whose disconnect failed), so only the old ones go.
      */
     private void movePort(Target t, List<Path> stale, boolean keyedPathExists, long remainingMillis) {
+        if (!nativeMultipath()) {
+            LOG.warn("Lightbits: path(s) {} to {} do not hold this host's current in-band authentication key(s), and are not"
+                    + " moved in place: native NVMe multipath is off on this host (nvme_core.multipath), so disconnecting a"
+                    + " path would remove the device a VM uses. Move the host in maintenance: disconnect its Lightbits paths"
+                    + " while it runs no VMs, then reconnect it", stale, t);
+            return;
+        }
         if (!keyedPathExists) {
             if (remainingMillis <= 0) {
                 LOG.warn("Lightbits: path(s) {} to {} do not hold this host's current in-band authentication key(s); not moved now"

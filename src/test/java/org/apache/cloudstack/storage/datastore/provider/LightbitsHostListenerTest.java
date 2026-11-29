@@ -415,7 +415,15 @@ class LightbitsHostListenerTest {
                 .withRequestBody(matchingJsonPath("$.hostSecret", equalTo(KEY)))
                 .withRequestBody(matchingJsonPath("$.targetSecretType", equalTo("Disabled"))));
         assertFalse(nqnCommands().get(0).isTwoWay());
-        assertTrue(nqnCommands().get(0).isMovePaths(), "the agent moves paths without the key at the host connect");
+        assertFalse(nqnCommands().get(0).isMovePaths(), "the pool's cluster is not known: no path is moved at a host connect");
+    }
+
+    @Test
+    void aHostConnectMovesPathsOnlyWithThePoolsClusterKnown() {
+        option(LightbitsPoolConfig.KEY_INBAND_AUTH, "true");
+        poolDetails.put("lightbits.subsystemnqn", "nqn.2016-01.com.lightbitslabs:uuid:9c17511f-50e4-4620-9d0f-dc139863abcf");
+        listener.hostConnect(HOST, POOL);
+        assertTrue(nqnCommands().get(0).isMovePaths(), "the agent moves that cluster's paths without the key");
         assertFalse(nqnCommands().get(0).isMoveTwoWay());
     }
 
@@ -423,6 +431,7 @@ class LightbitsHostListenerTest {
     void aHostWithPathsLeftWithoutTheNewKeysIsAskedOnceMoreAfterTheRegistration() {
         option(LightbitsPoolConfig.KEY_INBAND_AUTH, "true");
         option(LightbitsPoolConfig.KEY_INBAND_AUTH_TWO_WAY, "true");
+        poolDetails.put("lightbits.subsystemnqn", "nqn.2016-01.com.lightbitslabs:uuid:9c17511f-50e4-4620-9d0f-dc139863abcf");
         int[] asked = {0};
         // first answer: 3 paths could not be moved yet (the cluster did not have the controller key)
         agent = cmd -> {
@@ -468,6 +477,7 @@ class LightbitsHostListenerTest {
     void twoWayRegistersTheControllerKeyAsTheTargetSecret() {
         option(LightbitsPoolConfig.KEY_INBAND_AUTH, "true");
         option(LightbitsPoolConfig.KEY_INBAND_AUTH_TWO_WAY, "true");
+        poolDetails.put("lightbits.subsystemnqn", "nqn.2016-01.com.lightbitslabs:uuid:9c17511f-50e4-4620-9d0f-dc139863abcf");
         listener.hostConnect(HOST, POOL);
         assertTrue(nqnCommands().get(0).isTwoWay());
         assertTrue(nqnCommands().get(0).isMoveTwoWay());

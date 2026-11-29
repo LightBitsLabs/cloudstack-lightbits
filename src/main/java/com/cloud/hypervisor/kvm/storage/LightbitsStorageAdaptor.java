@@ -344,7 +344,7 @@ public class LightbitsStorageAdaptor implements StorageAdaptor {
     /** Rotate this host's keys for one cluster (its subsystem NQN; null: the host-wide keys). */
     /**
      * At a host connect: move this host's paths of the cluster ({@code scope}, its subsystem NQN; null:
-     * every Lightbits path, host-wide keys) that do not hold the current key, or for {@code twoWay} the
+     * nothing is moved, as the paths of other clusters cannot be told apart) that do not hold the current key, or for {@code twoWay} the
      * current controller key, onto new paths with them (LightbitsNvmeHost#movePathsInPlace). The ports
      * are those of the host's own paths, not a discovery read: the cluster's discovery service lists
      * its subsystem only to a host that has access to a volume, and a host can hold paths without
@@ -356,6 +356,12 @@ public class LightbitsStorageAdaptor implements StorageAdaptor {
 
     static void movePathsInPlace(LightbitsNvmeHost nvme, LightbitsHostKey keys, String scope, boolean twoWay) {
         String s = scope == null || scope.isBlank() ? null : scope.trim();
+        if (s == null) {
+            // Without the cluster a host connect cannot tell this pool's paths from another cluster's, and
+            // would move those onto this key: a connect of the pool (its own discovery) moves them instead.
+            LOG.info("Lightbits: this host's paths are not moved at this host connect: the pool's cluster is not known");
+            return;
+        }
         synchronized (CONNECT_LOCK) {
             String key = keys.ensure();
             String ctrl = twoWay ? keys.ensureCtrlKey() : null;

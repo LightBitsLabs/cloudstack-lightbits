@@ -427,6 +427,7 @@ class LightbitsStorageAdaptorTest {
         KVMStoragePool twoWay = a.createStoragePool(POOL_B, "10.0.1.1", 443, "/proj", null, StoragePoolType.IscsiLUN,
                 Map.of(LightbitsStorageAdaptor.DETAIL_NVME_DISCOVERY, "10.0.1.1", LightbitsStorageAdaptor.DETAIL_INBAND_AUTH, "true",
                         LightbitsStorageAdaptor.DETAIL_INBAND_TWO_WAY, "true"), true);
+        sys.files.put("/sys/module/nvme_core/parameters/multipath", "Y");
         sys.controller("nvme3", "traddr=10.0.1.1,trsvcid=4420", "live");
         sys.files.put("/sys/class/nvme/nvme3/dhchap_secret", "none");        // a one-way path made before two-way
         sys.files.put("/sys/class/nvme/nvme3/dhchap_ctrl_secret", "none");
@@ -465,9 +466,14 @@ class LightbitsStorageAdaptorTest {
         LightbitsStorageAdaptor.movePathsInPlace(nvme, keys, null, true);
         assertTrue(sys.fabrics.isEmpty(), "every path holds the keys: nothing to do");
 
-        // a path without the controller key: moved to the same port, and the cluster's discovery is
-        // not read (it lists the subsystem only to a host with access to a volume)
+        // a path without the controller key: without the cluster known, nothing is moved (another
+        // cluster's paths could not be told apart)
+        sys.files.put("/sys/module/nvme_core/parameters/multipath", "Y");
         sys.files.put("/sys/class/nvme/nvme3/dhchap_ctrl_secret", "none");
+        LightbitsStorageAdaptor.movePathsInPlace(nvme, keys, null, true);
+        assertTrue(sys.fabrics.isEmpty());
+        // with it: moved to the same port, and the cluster's discovery is not read (it lists the
+        // subsystem only to a host with access to a volume)
         LightbitsStorageAdaptor.movePathsInPlace(nvme, keys, NQN, true);
         assertEquals(1, sys.fabrics.size());
         assertTrue(sys.fabrics.get(0).contains("traddr=10.0.1.1,trsvcid=4420,nqn=" + NQN + ",") && sys.fabrics.get(0).endsWith(",duplicate_connect"));

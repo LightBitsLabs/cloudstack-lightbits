@@ -261,7 +261,8 @@ public class LightbitsHostListener implements HypervisorHostListener {
         LightbitsGetHostNqnCommand nqnCommand = new LightbitsGetHostNqnCommand(wantIps ? cfg.discoveryEndpoints() : null, wantAuth,
                 wantAuth && (cfg.isInbandAuthTwoWay() || rotate)).withRotateKeys(rotate)
                 .withKeyScope(wantAuth ? scope : null);
-        if (wantAuth && !rotate) {
+        if (wantAuth && !rotate && scope != null) {
+            // only with the cluster known: the agent moves that cluster's paths and no other's
             nqnCommand.withMovePaths(cfg.isInbandAuthTwoWay());
         }
         Answer answer = agentMgr.easySend(hostId, nqnCommand);
@@ -301,7 +302,7 @@ public class LightbitsHostListener implements HypervisorHostListener {
                     setHostDetail(hostId, LightbitsTrustedHosts.perPool(HOST_SCOPE_DETAIL, poolId),
                             report.getKeyScope() == null ? HOST_WIDE : report.getKeyScope());
                     registerTrustedHost(hostId, poolId, hostNqn, report);
-                    if (!rotate && stale(report)) {
+                    if (!rotate && scope != null && stale(report)) {
                         // The agent moved its paths before this registration: with enforcement on, a path
                         // with a key the cluster did not have yet (a new controller key) could not be made.
                         // Now that the keys are registered, ask once more, so the move and the readiness
