@@ -33,6 +33,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -414,6 +415,9 @@ class LightbitsHostListenerTest {
                 .withRequestBody(matchingJsonPath("$.hostSecret", equalTo(KEY)))
                 .withRequestBody(matchingJsonPath("$.targetSecretType", equalTo("Disabled"))));
         assertFalse(nqnCommands().get(0).isTwoWay());
+        assertNotNull(nqnCommands().get(0).getMoveEndpoints(), "the agent moves paths without the key at the host connect");
+        assertFalse(nqnCommands().get(0).getMoveEndpoints().isEmpty());
+        assertFalse(nqnCommands().get(0).isMoveTwoWay());
     }
 
     @Test
@@ -439,6 +443,7 @@ class LightbitsHostListenerTest {
         option(LightbitsPoolConfig.KEY_INBAND_AUTH_TWO_WAY, "true");
         listener.hostConnect(HOST, POOL);
         assertTrue(nqnCommands().get(0).isTwoWay());
+        assertTrue(nqnCommands().get(0).isMoveTwoWay());
         wm.verify(putRequestedFor(urlEqualTo(P + "/trustedHostSecrets/" + TH_NAME))
                 .withRequestBody(matchingJsonPath("$.targetSecretType", equalTo("Enabled")))
                 .withRequestBody(matchingJsonPath("$.targetSecret", equalTo(CTRL))));
@@ -506,6 +511,7 @@ class LightbitsHostListenerTest {
         listener.hostConnect(HOST, POOL);
         assertTrue(nqnCommands().get(0).isRotateKeys());
         assertTrue(nqnCommands().get(0).isTwoWay(), "a rotation also asks for the controller key");
+        assertNull(nqnCommands().get(0).getMoveEndpoints(), "a rotation moves no path: it drops them");
         assertEquals("1", detail(LightbitsTrustedHosts.generationDetailKey(POOL)));
 
         sent.clear();

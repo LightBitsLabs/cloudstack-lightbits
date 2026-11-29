@@ -260,7 +260,8 @@ public class LightbitsHostListener implements HypervisorHostListener {
         // two-way ones included
         Answer answer = agentMgr.easySend(hostId, new LightbitsGetHostNqnCommand(wantIps ? cfg.discoveryEndpoints() : null, wantAuth,
                 wantAuth && (cfg.isInbandAuthTwoWay() || rotate)).withRotateKeys(rotate)
-                .withKeyScope(wantAuth ? scope : null));
+                .withKeyScope(wantAuth ? scope : null)
+                .withMovePaths(wantAuth && !rotate ? cfg.discoveryEndpoints() : null, cfg.isInbandAuthTwoWay()));
         boolean rotated = false;
         if (rotate && answer instanceof LightbitsGetHostNqnAnswer && answer.getResult()) {
             rotated = recordRotation(hostId, poolId, cfg.getInbandKeyGeneration(), (LightbitsGetHostNqnAnswer) answer);
@@ -650,8 +651,8 @@ public class LightbitsHostListener implements HypervisorHostListener {
         } else {
             LOG.warn("Lightbits: the hosts of pool {} are NOT ready for in-band authentication; do not turn it on yet. Not"
                     + " registered: {}. With paths that do not hold the host's current key, none or an old one (they fail"
-                    + " at their next reconnect once it is on; put the host in maintenance, disconnect its Lightbits paths"
-                    + " and cancel maintenance, see INSTALL.md): {}.{}", poolId, unregistered, keyless,
+                    + " at their next reconnect once it is on; a host connect moves them in place, and the host's agent log"
+                    + " says why a path was not moved, see INSTALL.md, \"Moving paths in place\"): {}.{}", poolId, unregistered, keyless,
                     optionalNote);
         }
     }

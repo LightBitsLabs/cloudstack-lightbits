@@ -342,6 +342,40 @@ public class LightbitsStorageAdaptor implements StorageAdaptor {
     }
 
     /** Rotate this host's keys for one cluster (its subsystem NQN; null: the host-wide keys). */
+    /**
+     * At a host connect: move this host's paths of the cluster ({@code scope}, its subsystem NQN; null:
+     * every Lightbits path, host-wide keys) that do not hold the current key, or for {@code twoWay} the
+     * current controller key, onto new paths with them (LightbitsNvmeHost#movePathsInPlace). Nothing
+     * is read from the cluster when every path holds them. No path to a new port is made.
+     */
+    public static void movePathsInPlace(List<String> endpoints, String scope, boolean twoWay) {
+        movePathsInPlace(new LightbitsNvmeHost(), new LightbitsHostKey().forScope(scope), endpoints, scope, twoWay);
+    }
+
+    static void movePathsInPlace(LightbitsNvmeHost nvme, LightbitsHostKey keys, List<String> endpoints, String scope, boolean twoWay) {
+        String s = scope == null || scope.isBlank() ? null : scope.trim();
+        synchronized (CONNECT_LOCK) {
+            String key = keys.ensure();
+            String ctrl = twoWay ? keys.ensureCtrlKey() : null;
+            int stale = nvme.pathsWithoutKey(key, s) + (twoWay ? nvme.pathsWithoutCtrlKey(ctrl, s) : 0);
+            if (stale == 0) {
+                return;
+            }
+            List<String> normalized = new ArrayList<>();
+            for (String e : endpoints) {
+                normalized.add(e.lastIndexOf(':') > 0 ? e : e + ":" + LightbitsNvmeHost.DEFAULT_DISCOVERY_PORT);
+            }
+            nvme.movePathsInPlace(normalized, LOOKUP_CONNECT_TIMEOUT_MILLIS, endpoint -> {
+                List<LightbitsHostKey.Port> ports = nvme.discover(endpoint, DISCOVER_TIMEOUT_MILLIS);
+                if (s != null) {
+                    ports = ports.stream().filter(p -> s.equals(p.subsystemNqn == null ? null : p.subsystemNqn.trim()))
+                            .collect(java.util.stream.Collectors.toList());
+                }
+                return keys.targets(null, ports, twoWay);
+            });
+        }
+    }
+
     public static void rotateInbandKeys(String scope) {
         rotateInbandKeys(new LightbitsNvmeHost(), new LightbitsHostKey().forScope(scope), scope);
     }
@@ -467,6 +501,25 @@ public class LightbitsStorageAdaptor implements StorageAdaptor {
     }
 
     /**
+     * The two-way check of a lookup, which runs before any connect of a VM start (the agent looks
+     * the disks up first): when paths lack the current keys, a connect of the pool (rate-limited as
+     * for any lookup) moves them in place, and the check runs again.
+     */
+    private void requireTwoWayPathsMovingThem(String kernelName, KVMStoragePool pool) {
+        try {
+            requireTwoWayPaths(kernelName, pool);
+        } catch (CloudRuntimeException e) {
+            try {
+                connectIfDue(pool);
+            } catch (CloudRuntimeException connect) {
+                e.addSuppressed(connect);
+                throw e;
+            }
+            requireTwoWayPaths(kernelName, pool);
+        }
+    }
+
+    /**
      * The two-way check of a lookup. A lookup also serves operations that hand nothing to a VM:
      * a detach looks the disk up before it removes it from the VM, and so do volume statistics.
      * A device a VM on this host already holds open is therefore looked up without the check;
@@ -475,7 +528,7 @@ public class LightbitsStorageAdaptor implements StorageAdaptor {
      */
     private void requireTwoWayPathsUnlessInUse(String kernelName, String uuid, KVMStoragePool pool) {
         try {
-            requireTwoWayPaths(kernelName, pool);
+            requireTwoWayPathsMovingThem(kernelName, pool);
         } catch (CloudRuntimeException e) {
             if (!nvme.openByVm(kernelName)) {
                 throw e;

@@ -218,6 +218,57 @@ class LibvirtLightbitsGetHostNqnCommandWrapperTest {
     }
 
     @Test
+    void pathsAreMovedBeforeTheyAreCountedButNotDuringARotation() throws IOException {
+        LibvirtLightbitsGetHostNqnCommandWrapper base = wrapper(null);
+        Files.createDirectories(base.hostNqnPath().getParent());
+        Files.writeString(base.hostNqnPath(), NQN + "\n");
+        List<String> calls = new java.util.ArrayList<>();
+        LibvirtLightbitsGetHostNqnCommandWrapper w = new LibvirtLightbitsGetHostNqnCommandWrapper() {
+            @Override
+            protected Path hostNqnPath() {
+                return base.hostNqnPath();
+            }
+
+            @Override
+            protected com.cloud.hypervisor.kvm.storage.LightbitsHostKey hostKey() {
+                return new com.cloud.hypervisor.kvm.storage.LightbitsHostKey() {
+                    @Override
+                    public String ensure() {
+                        return "DHHC-1:00:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh+KfiaR:";
+                    }
+                };
+            }
+
+            @Override
+            protected void movePaths(List<String> endpoints, String scope, boolean twoWay) {
+                calls.add("move " + endpoints + " " + scope + " " + twoWay);
+            }
+
+            @Override
+            protected void rotateKeys(String scope) {
+                calls.add("rotate");
+            }
+
+            @Override
+            protected int pathsWithoutKey(String currentKey, String scope) {
+                calls.add("count");
+                return 0;
+            }
+        };
+        w.execute(new LightbitsGetHostNqnCommand(null, true).withKeyScope("nqn.2016-01.com.lightbitslabs:uuid:x")
+                .withMovePaths(List.of("10.0.0.1:8009"), false), null);
+        assertEquals(List.of("move [10.0.0.1:8009] nqn.2016-01.com.lightbitslabs:uuid:x false", "count"), calls);
+
+        calls.clear();
+        w.execute(new LightbitsGetHostNqnCommand(null, true).withRotateKeys(true).withMovePaths(List.of("10.0.0.1:8009"), false), null);
+        assertFalse(calls.stream().anyMatch(c -> c.startsWith("move")), calls.toString());
+
+        calls.clear();
+        w.execute(new LightbitsGetHostNqnCommand(null, true), null);   // an older management server
+        assertFalse(calls.stream().anyMatch(c -> c.startsWith("move")), calls.toString());
+    }
+
+    @Test
     void aKeyThatCannotBePreparedIsReportedButTheNqnStillAnswers() throws IOException {
         LibvirtLightbitsGetHostNqnCommandWrapper w = authWrapper(() -> {
             throw new com.cloud.utils.exception.CloudRuntimeException("disk full");

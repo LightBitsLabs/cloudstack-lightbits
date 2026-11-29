@@ -307,18 +307,21 @@ class LightbitsNvmeHost {
                 failures.add(endpoint + " (its discovery log page lists no data port)");
                 continue;
             }
-            java.util.Set<String> present = new java.util.HashSet<>();
-            for (Path p : paths()) {
-                present.add(p.subsysNqn + " " + addressPart(p.address, "traddr") + ":" + addressPart(p.address, "trsvcid"));
-            }
+            java.util.Map<String, List<Path>> present = pathsByPort();
             int connected = 0;
             List<String> portFailures = new ArrayList<>();
             // one time budget for all the endpoint's ports, as connect-all had: unreachable ports
             // do not add up while the caller holds the agent-wide connect lock
             long deadline = sys.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(endpointTimeoutMillis);
             for (Target t : targets) {
-                if (present.contains(t.port())) {
+                List<Path> existing = present.get(t.port());
+                if (existing != null) {
                     connected++;
+                    List<Path> stale = withoutKeysOf(existing, t);
+                    if (!stale.isEmpty()) {
+                        long remaining = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - sys.nanoTime());
+                        movePort(t, stale, stale.size() < existing.size(), remaining);
+                    }
                     continue;
                 }
                 long remaining = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - sys.nanoTime());
@@ -352,6 +355,135 @@ class LightbitsNvmeHost {
             failures.add(endpoint + " (no data port could be connected: " + portFailures + ")");
         }
         return noEndpointAnswered("connecting the advertised data ports failed", failures);
+    }
+
+    /** This host's Lightbits paths by port ({@link Target#port()}). */
+    private java.util.Map<String, List<Path>> pathsByPort() {
+        java.util.Map<String, List<Path>> present = new java.util.HashMap<>();
+        for (Path p : paths()) {
+            present.computeIfAbsent(p.subsysNqn + " " + addressPart(p.address, "traddr") + ":" + addressPart(p.address, "trsvcid"),
+                    k -> new ArrayList<>()).add(p);
+        }
+        return present;
+    }
+
+    /**
+     * Move the host's existing paths to the ports {@code targetsFor} returns (from the first endpoint
+     * whose discovery answers) onto new paths with the targets' keys, as a connect does, without
+     * making a path to a port the host has none to: a host connect uses it, and a host without
+     * volumes of the cluster stays unconnected. Returns the number of ports moved.
+     */
+    int movePathsInPlace(List<String> endpoints, long endpointTimeoutMillis,
+                         java.util.function.Function<String, List<Target>> targetsFor) {
+        List<String> failures = new ArrayList<>();
+        for (String endpoint : endpoints) {
+            List<Target> targets;
+            try {
+                targets = targetsFor.apply(endpoint);
+            } catch (RuntimeException e) {
+                failures.add(endpoint + " (" + e.getMessage() + ")");
+                continue;
+            }
+            if (targets.isEmpty()) {
+                failures.add(endpoint + " (its discovery log page lists no data port)");
+                continue;
+            }
+            java.util.Map<String, List<Path>> present = pathsByPort();
+            long deadline = sys.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(endpointTimeoutMillis);
+            int moved = 0;
+            for (Target t : targets) {
+                List<Path> existing = present.get(t.port());
+                if (existing == null) {
+                    continue;
+                }
+                List<Path> stale = withoutKeysOf(existing, t);
+                if (!stale.isEmpty()) {
+                    movePort(t, stale, stale.size() < existing.size(),
+                            java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - sys.nanoTime()));
+                    moved++;
+                }
+            }
+            return moved;
+        }
+        LOG.warn("Lightbits: could not move this host's paths onto its current in-band authentication key(s): no discovery"
+                + " endpoint answered: {}", failures);
+        return 0;
+    }
+
+    /**
+     * The paths of a port that do not hold the keys {@code t} connects with: a host key (and, for
+     * two-way, a controller key) other than the current one, or none. A path whose key attribute
+     * the kernel does not have (no in-band authentication support) cannot be judged and is kept.
+     */
+    private List<Path> withoutKeysOf(List<Path> paths, Target t) {
+        List<Path> stale = new ArrayList<>();
+        for (Path p : paths) {
+            if (lacks(p, "dhchap_secret", option(t.options, "dhchap_secret"))
+                    || lacks(p, "dhchap_ctrl_secret", option(t.options, "dhchap_ctrl_secret"))) {
+                stale.add(p);
+            }
+        }
+        return stale;
+    }
+
+    private boolean lacks(Path p, String attribute, String key) {
+        if (key == null) {
+            return false;
+        }
+        String file = "/sys/class/nvme/" + p.controller + "/" + attribute;
+        if (!sys.exists(file)) {
+            return false;
+        }
+        String held = sys.read(file);
+        return held == null || !held.trim().equals(key);
+    }
+
+    /** The value of one option in a /dev/nvme-fabrics options string, or null. */
+    static String option(String options, String name) {
+        for (String o : options.split(",")) {
+            if (o.startsWith(name + "=")) {
+                return o.substring(name.length() + 1);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Move a port onto a path with the current keys without a pause in I/O: make a second
+     * controller to the same port with the keys ({@code duplicate_connect}), then disconnect the
+     * old one; the kernel's native multipath keeps the namespaces on the other paths meanwhile
+     * (lab: guest writes went on through the replacement of every path). When the new path cannot
+     * be made (for example the cluster enforces authentication and has not taken the new key yet),
+     * the old one is kept and the next connect tries again. {@code keyedPathExists}: the port has
+     * a path with the keys already (an earlier move whose disconnect failed), so only the old ones go.
+     */
+    private void movePort(Target t, List<Path> stale, boolean keyedPathExists, long remainingMillis) {
+        if (!keyedPathExists) {
+            if (remainingMillis <= 0) {
+                LOG.warn("Lightbits: path(s) {} to {} do not hold this host's current in-band authentication key(s); not moved now"
+                        + " (the connect's time ran out), the next connect tries again", stale, t);
+                return;
+            }
+            try {
+                sys.connectFabrics(t.options + ",duplicate_connect", remainingMillis);
+            } catch (RuntimeException e) {
+                LOG.warn("Lightbits: path(s) {} to {} do not hold this host's current in-band authentication key(s), and a new"
+                        + " path with them could not be made ({}); the old path is kept and the next connect tries again", stale, t,
+                        e.getMessage());
+                return;
+            }
+        }
+        for (Path p : stale) {
+            Result r = sys.run(30_000, "nvme", "disconnect", "-d", p.controller);
+            if (r.ok() && !sys.exists("/sys/class/nvme/" + p.controller)) {
+                LOG.info("Lightbits: moved {} onto a new path with this host's current in-band authentication key(s);"
+                        + " disconnected the old path {}", t, p.controller);
+            } else {
+                LOG.warn("Lightbits: made a path to {} with this host's current in-band authentication key(s), but the old path {}"
+                        + " could not be disconnected (exit {}: {}); the next connect tries again, or disconnect it by hand"
+                        + " (nvme disconnect -d {})", t, p.controller, r.exit, r.output, p.controller);
+            }
+        }
     }
 
     /** One field ({@code traddr}, {@code trsvcid}) of a controller's sysfs address, or "" if absent. */
@@ -651,10 +783,9 @@ class LightbitsNvmeHost {
         if (!unsafe.isEmpty()) {
             throw new CloudRuntimeException("Lightbits: the pool uses two-way in-band authentication, but path(s) " + unsafe
                     + " of subsystem " + subsystem.trim() + " on this host do not hold its current controller key, so the host"
-                    + " would not check the cluster on them; the volume is not handed over. Move the host onto two-way paths"
-                    + " in the host order of INSTALL.md (\"In-band authentication\"): migrate its VMs to hosts already moved"
-                    + " (CloudStack stops a VM that maintenance cannot migrate), put it in maintenance, disconnect its Lightbits"
-                    + " paths (nvme disconnect -n " + subsystem.trim() + "), cancel maintenance and reconnect the host."
+                    + " would not check the cluster on them; the volume is not handed over. A connect of the pool moves such"
+                    + " paths in place; reconnect the host (cmk reconnect host) and see the agent log for why a path was not"
+                    + " moved. A path that cannot be moved can be disconnected by hand (nvme disconnect -d <controller>)."
                     + " Running VMs are not affected.");
         }
     }

@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Changed
+- Turning in-band authentication or two-way on no longer needs a maintenance cycle per host.
+  At each connect of an in-band pool, a path that does not hold the host's current key (or,
+  for two-way, its current controller key) is replaced in place: the agent makes a second path
+  to the same port with the keys, then disconnects the old one, and I/O continues on the other
+  paths. A reconnect of each host after turning the option on is enough, and an attach, VM
+  start or migration onto a host not yet reconnected moves its paths first. If the new path
+  cannot be made, the old one is kept and the next connect tries again (the agent log says why).
 - When a VM starts, each of its volumes' NQN ACL is set to the VM's host alone; NQNs of other
   hosts, including any added by hand on the cluster, are removed (with `ipAcl=true`, the IP ACL
   follows). Attach to a running VM and live migration still add the host and keep the others,
