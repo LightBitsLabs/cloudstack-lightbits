@@ -240,6 +240,11 @@ class LibvirtLightbitsGetHostNqnCommandWrapperTest {
             }
 
             @Override
+            protected com.cloud.hypervisor.kvm.storage.LightbitsHostKey keysFor(String scope) {
+                return hostKey();   // never the real key store under /etc/nvme
+            }
+
+            @Override
             protected void movePaths(String scope, boolean twoWay) {
                 calls.add("move " + scope + " " + twoWay);
             }
