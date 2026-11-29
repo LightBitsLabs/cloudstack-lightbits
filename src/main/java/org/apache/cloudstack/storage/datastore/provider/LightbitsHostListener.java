@@ -298,6 +298,19 @@ public class LightbitsHostListener implements HypervisorHostListener {
                     setHostDetail(hostId, LightbitsTrustedHosts.perPool(HOST_SCOPE_DETAIL, poolId),
                             report.getKeyScope() == null ? HOST_WIDE : report.getKeyScope());
                     registerTrustedHost(hostId, poolId, hostNqn, report);
+                    if (!rotate && stale(report)) {
+                        // The agent moved its paths before this registration: with enforcement on, a path
+                        // with a key the cluster did not have yet (a new controller key) could not be made.
+                        // Now that the keys are registered, ask once more, so the move and the readiness
+                        // count need no second reconnect.
+                        Answer again = agentMgr.easySend(hostId, new LightbitsGetHostNqnCommand(null, true, cfg.isInbandAuthTwoWay())
+                                .withKeyScope(scope).withMovePaths(cfg.discoveryEndpoints(), cfg.isInbandAuthTwoWay()));
+                        if (again instanceof LightbitsGetHostNqnAnswer && again.getResult()
+                                && ((LightbitsGetHostNqnAnswer) again).getDhchapKey() != null
+                                && java.util.Objects.equals(((LightbitsGetHostNqnAnswer) again).getKeyScope(), report.getKeyScope())) {
+                            registerTrustedHost(hostId, poolId, hostNqn, (LightbitsGetHostNqnAnswer) again);
+                        }
+                    }
                     // An agent that does not know scopes answers without one: its keys are host-wide and
                     // shared by every in-band pool of the host, whatever cluster each is on.
                     boolean hostWide = scope != null && report.getKeyScope() == null;
@@ -435,6 +448,12 @@ public class LightbitsHostListener implements HypervisorHostListener {
      * paths without its current key, then log whether every host of the pool is ready for the cluster admin to
      * turn in-band authentication on. Failures are logged and retried at the next connect.
      */
+    /** The agent reports paths without its current key, or without its current controller key. */
+    private static boolean stale(LightbitsGetHostNqnAnswer report) {
+        return report.getDhchapKey() != null && ((report.getKeylessPaths() != null && report.getKeylessPaths() > 0)
+                || (report.getPathsWithoutCtrlKey() != null && report.getPathsWithoutCtrlKey() > 0));
+    }
+
     private void registerTrustedHost(long hostId, long poolId, String nqn, LightbitsGetHostNqnAnswer answer) {
         String key = answer.getDhchapKey();
         if (key == null) {

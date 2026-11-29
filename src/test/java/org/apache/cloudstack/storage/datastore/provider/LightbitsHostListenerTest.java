@@ -421,6 +421,34 @@ class LightbitsHostListenerTest {
     }
 
     @Test
+    void aHostWithPathsLeftWithoutTheNewKeysIsAskedOnceMoreAfterTheRegistration() {
+        option(LightbitsPoolConfig.KEY_INBAND_AUTH, "true");
+        option(LightbitsPoolConfig.KEY_INBAND_AUTH_TWO_WAY, "true");
+        int[] asked = {0};
+        // first answer: 3 paths could not be moved yet (the cluster did not have the controller key)
+        agent = cmd -> {
+            if (!(cmd instanceof LightbitsGetHostNqnCommand)) {
+                return new Answer(cmd);
+            }
+            LightbitsGetHostNqnCommand c = (LightbitsGetHostNqnCommand) cmd;
+            LightbitsGetHostNqnAnswer a = new LightbitsGetHostNqnAnswer(c, NQN, null);
+            a.withInbandAuth(KEY, 0, null);
+            a.withCtrlKey(CTRL, asked[0]++ == 0 ? 3 : 0);
+            return a;
+        };
+        listener.hostConnect(HOST, POOL);
+        assertEquals(2, nqnCommands().size(), "asked once more after the keys were registered");
+        assertNotNull(nqnCommands().get(1).getMoveEndpoints());
+        assertTrue(nqnCommands().get(1).isMoveTwoWay());
+        assertFalse(nqnCommands().get(1).isRotateKeys());
+
+        // nothing left to move: one command only
+        sent.clear();
+        listener.hostConnect(HOST, POOL);
+        assertEquals(1, nqnCommands().size());
+    }
+
+    @Test
     void aHostWhoseKeysMayHaveBeenCopiedIsRecordedUntilItRotates() {
         option(LightbitsPoolConfig.KEY_INBAND_AUTH, "true");
         agent = cmd -> cmd instanceof LightbitsGetHostNqnCommand
