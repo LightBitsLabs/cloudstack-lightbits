@@ -157,7 +157,24 @@ class LightbitsDriverOperationsTest {
         @Override
         public Snapshot createSnapshot(String name, String sourceVolumeUuid) {
             calls.add("snapshot " + name + " of " + sourceVolumeUuid);
-            return addSnapshot(name, sourceVolumeUuid, volumes.get(sourceVolumeUuid).getSizeBytes());
+            Snapshot s = addSnapshot(name, sourceVolumeUuid, volumes.get(sourceVolumeUuid).getSizeBytes());
+            s.setCreatedByThisCall(true);
+            return s;
+        }
+
+        /** The error the next clone gets, or null. */
+        RuntimeException cloneFailure;
+
+        @Override
+        public Volume createVolumeFromSnapshot(String name, String snapshotUuid, long sizeBytes, int replicaCount, List<String> aclNqns,
+                                               boolean compression, String qosPolicyName, VolumeExtras extras) {
+            calls.add("clone " + name + " from " + snapshotUuid + " size " + sizeBytes + " replicas " + replicaCount);
+            if (cloneFailure != null) {
+                throw cloneFailure;
+            }
+            Volume v = add(name, sizeBytes, List.of());
+            v.setReplicaCount(replicaCount);
+            return v;
         }
 
         Snapshot addSnapshot(String name, String source, long size) {
@@ -752,5 +769,112 @@ class LightbitsDriverOperationsTest {
         assertNull(driver.getStorageStats(fake(com.cloud.storage.StoragePool.class, n -> n.equals("getId") ? a -> POOL : null)),
                 "no statistics this cycle");
         assertEquals(List.of("ALLOW_NONE"), v.getAcl().getValues(), "the removed host is taken out all the same");
+    }
+
+    // ---- storage-side clone (volume from a template, a volume or a snapshot on this cluster) ----
+
+    private static final String TPL_UUID = "bbbbbbbb-1111-2222-3333-444444444444";
+
+    private DataStore primaryStore(long id) {
+        return fake(DataStore.class, n -> {
+            switch (n) {
+                case "getId": return a -> id;
+                case "getUuid": return a -> POOL_UUID;
+                case "getRole": return a -> com.cloud.storage.DataStoreRole.Primary;
+                default: return null;
+            }
+        });
+    }
+
+    private org.apache.cloudstack.engine.subsystem.api.storage.DataObject source(DataObjectType type, String uuid, long poolId) {
+        DataStore s = primaryStore(poolId);
+        return fake(org.apache.cloudstack.engine.subsystem.api.storage.DataObject.class, n -> {
+            switch (n) {
+                case "getType": return a -> type;
+                case "getUuid": return a -> uuid;
+                case "getDataStore": return a -> s;
+                default: return null;
+            }
+        });
+    }
+
+    private List<org.apache.cloudstack.engine.subsystem.api.storage.CopyCommandResult> copy(
+            org.apache.cloudstack.engine.subsystem.api.storage.DataObject src, VolumeInfo dest) {
+        List<org.apache.cloudstack.engine.subsystem.api.storage.CopyCommandResult> done = new ArrayList<>();
+        driver.copyAsync(src, dest, capture(done));
+        return done;
+    }
+
+    @Test
+    void aVolumeFromATemplateIsANativeCloneAtTheLargerSizeWithTheTemplatesReplicas() {
+        Volume tpl = cluster.add(LightbitsUtil.volumeName("cs1", POOL, TPL_UUID), 2L << 30, List.of());
+        tpl.setReplicaCount(2);
+        Volume placeholder = cluster.add(volName(), 1L << 30, List.of());   // createAsync may have made one
+        offering.put("lightbitsReplicas", "3");
+        List<org.apache.cloudstack.engine.subsystem.api.storage.CopyCommandResult> done =
+                copy(source(DataObjectType.TEMPLATE, TPL_UUID, POOL), volume(1L << 30, null));
+        assertEquals(1, done.size());
+        assertTrue(done.get(0).isSuccess(), String.valueOf(done.get(0).getResult()));
+        assertTrue(cluster.calls.contains("delete " + placeholder.getUuid()), "the empty placeholder goes: " + cluster.calls);
+        assertTrue(cluster.calls.stream().anyMatch(c -> c.equals("snapshot " + volName() + "-src of " + tpl.getUuid())), cluster.calls.toString());
+        String clone = cluster.calls.stream().filter(c -> c.startsWith("clone ")).findFirst().orElse("");
+        assertTrue(clone.endsWith("size " + (2L << 30) + " replicas 2"),
+                "never smaller than the source, and a clone keeps its source's replica count: " + clone);
+        Volume created = cluster.getVolumeByName(volName()).orElseThrow();
+        assertEquals(created.getUuid(), volumeRow.getPath(), "the backing path is saved on the volume row");
+    }
+
+    @Test
+    void aFailedCloneRemovesTheCloneSourceSnapshotItTook() {
+        Volume tpl = cluster.add(LightbitsUtil.volumeName("cs1", POOL, TPL_UUID), 2L << 30, List.of());
+        tpl.setReplicaCount(3);
+        cluster.cloneFailure = new org.apache.cloudstack.storage.datastore.client.LightbitsApiException(
+                org.apache.cloudstack.storage.datastore.client.LightbitsApiException.Kind.QUOTA, 507, "no space");
+        List<org.apache.cloudstack.engine.subsystem.api.storage.CopyCommandResult> done =
+                copy(source(DataObjectType.TEMPLATE, TPL_UUID, POOL), volume(1L << 30, null));
+        assertFalse(done.get(0).isSuccess());
+        assertTrue(String.valueOf(done.get(0).getResult()).contains("no space"), String.valueOf(done.get(0).getResult()));
+        assertTrue(cluster.snapshots.isEmpty(), "the clone-source snapshot is not left behind: " + cluster.calls);
+    }
+
+    @Test
+    void aVolumeFromASnapshotClonesThatSnapshotAndNeverDeletesIt() {
+        Volume base = cluster.add(LightbitsUtil.volumeName("cs1", POOL, "cccccccc-1111-2222-3333-444444444444"), 4L << 30, List.of());
+        String snapUuid = "dddddddd-1111-2222-3333-444444444444";
+        org.apache.cloudstack.storage.datastore.client.model.Snapshot userSnap =
+                cluster.addSnapshot(LightbitsUtil.volumeName("cs1", POOL, snapUuid), base.getUuid(), 4L << 30);
+        cluster.cloneFailure = new RuntimeException("cluster busy");
+        List<org.apache.cloudstack.engine.subsystem.api.storage.CopyCommandResult> done =
+                copy(source(DataObjectType.SNAPSHOT, snapUuid, POOL), volume(1L << 30, null));
+        assertFalse(done.get(0).isSuccess());
+        assertTrue(cluster.snapshots.containsKey(userSnap.getUuid()), "a user's snapshot is never removed: " + cluster.calls);
+        assertTrue(cluster.calls.stream().noneMatch(c -> c.startsWith("snapshot ")), "no new snapshot for a snapshot source");
+
+        cluster.cloneFailure = null;
+        done = copy(source(DataObjectType.SNAPSHOT, snapUuid, POOL), volume(1L << 30, null));
+        assertTrue(done.get(0).isSuccess(), String.valueOf(done.get(0).getResult()));
+        assertTrue(cluster.calls.stream().anyMatch(c -> c.startsWith("clone " + volName() + " from " + userSnap.getUuid() + " size " + (4L << 30))),
+                cluster.calls.toString());
+    }
+
+    @Test
+    void aCloneFromAPoolInAnotherProjectIsRefusedWithAPointedMessage() throws Exception {
+        LightbitsPrimaryDataStoreDriver d = new LightbitsPrimaryDataStoreDriver() {
+            @Override
+            LightbitsPoolConfig configForPool(long poolId) {
+                return LightbitsPoolConfig.fromUrl("lightbits://10.0.0.1/" + (poolId == POOL ? "default" : "other")
+                        + "?environment=cs1&replicas=3", "jwt");
+            }
+
+            @Override
+            LightbitsApiClient clientFor(LightbitsPoolConfig cfg) {
+                return cluster;
+            }
+        };
+        List<org.apache.cloudstack.engine.subsystem.api.storage.CopyCommandResult> done = new ArrayList<>();
+        d.copyAsync(source(DataObjectType.TEMPLATE, TPL_UUID, 8L), volume(1L << 30, null), capture(done));
+        assertFalse(done.get(0).isSuccess());
+        assertTrue(String.valueOf(done.get(0).getResult()).contains("different projects/clusters"), String.valueOf(done.get(0).getResult()));
+        assertTrue(cluster.calls.isEmpty(), "nothing is asked of the cluster: " + cluster.calls);
     }
 }

@@ -310,6 +310,10 @@ public class LightbitsPrimaryDataStoreLifeCycle implements PrimaryDataStoreLifeC
 
     private ClientFactory clientFactory = LightbitsPoolConfig::newClient;
 
+    /** The stored configuration of a pool (tests: without the database and its encryption). */
+    java.util.function.LongFunction<LightbitsPoolConfig> poolConfig =
+            id -> org.apache.cloudstack.storage.datastore.util.LightbitsPoolSecret.load(storagePoolDetailsDao, id);
+
     public void setClientFactory(ClientFactory factory) {
         this.clientFactory = factory;
     }
@@ -477,16 +481,16 @@ public class LightbitsPrimaryDataStoreLifeCycle implements PrimaryDataStoreLifeC
      * Best-effort by design: an unreachable cluster must not wedge pool removal. Failures are
      * logged with the objects left behind.
      */
-    private void cleanupClusterObjects(DataStore store) {
+    void cleanupClusterObjects(DataStore store) {
         try {
             LightbitsPoolConfig cfg;
             try {
-                cfg = org.apache.cloudstack.storage.datastore.util.LightbitsPoolSecret.load(storagePoolDetailsDao, store.getId());
+                cfg = poolConfig.apply(store.getId());
             } catch (IllegalArgumentException e) {
                 // A failed token replacement (missing file, a token passed through the API) clears the
                 // pending replacement and keeps the stored token: report it and clean up with that one.
                 LOG.warn("Lightbits pool {} delete: {}; cleaning up with the stored token", store.getId(), e.getMessage());
-                cfg = org.apache.cloudstack.storage.datastore.util.LightbitsPoolSecret.load(storagePoolDetailsDao, store.getId());
+                cfg = poolConfig.apply(store.getId());
             }
             LightbitsApiClient client = clientFactory.create(cfg);
 
