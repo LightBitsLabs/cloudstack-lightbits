@@ -1357,6 +1357,8 @@ public class LightbitsApiClient {
             long deadlineNanos) {
         boolean read = "GET".equals(method);
         LightbitsApiException last = null;
+        // a failure that reached an endpoint (a read only: a mutation stops at the first one)
+        LightbitsApiException reached = null;
         for (int round = 1; round <= rounds; round++) {
             int start = preferred;
             // endpoints known to be down go last: still tried, but not before the live ones
@@ -1402,6 +1404,9 @@ public class LightbitsApiClient {
                     if (!read && !e.isNeverSent()) {
                         throw e;
                     }
+                    if (!e.isNeverSent()) {
+                        reached = e;
+                    }
                     last = e;
                     failedVia = base;
                 }
@@ -1409,6 +1414,12 @@ public class LightbitsApiClient {
             if (round < rounds) {
                 sleep(retryBackoffMillis * round);
             }
+        }
+        if (last != null && last.isNeverSent() && reached != null) {
+            // the last attempt never left the host, but an earlier one reached an endpoint: the
+            // failure as a whole is not "never sent"
+            throw new LightbitsApiException(Kind.TRANSIENT, last.getMessage() + "; an earlier attempt reached an endpoint: "
+                    + reached.getMessage(), last);
         }
         throw last;
     }
