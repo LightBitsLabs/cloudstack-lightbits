@@ -58,6 +58,8 @@ class LightbitsNvmeHost {
     private static final Pattern SUBSYS_NQN = Pattern.compile("nqn\\.2016-01\\.com\\.lightbitslabs:[A-Za-z0-9:._-]{1,200}");
     private static final Pattern NAMESPACE_ENTRY = Pattern.compile("nvme[0-9]+(c[0-9]+)?n[0-9]+");
     private static final Pattern CONTROLLER_ENTRY = Pattern.compile("nvme[0-9]+");
+    /** A namespace path below a controller with native multipath: nvme<subsystem>c<controller>n<namespace id>. */
+    private static final Pattern NAMESPACE_PATH = Pattern.compile("nvme[0-9]+c[0-9]+n([0-9]+)");
     private static final String SUBSYSTEMS = "/sys/class/nvme-subsystem";
     private static final AtomicInteger ROTATION = new AtomicInteger();
     /** Two-way: paths rejected for lacking the controller key that could not be disconnected (agent-wide). */
@@ -307,18 +309,20 @@ class LightbitsNvmeHost {
                 failures.add(endpoint + " (its discovery log page lists no data port)");
                 continue;
             }
-            java.util.Set<String> present = new java.util.HashSet<>();
-            for (Path p : paths()) {
-                present.add(p.subsysNqn + " " + addressPart(p.address, "traddr") + ":" + addressPart(p.address, "trsvcid"));
-            }
+            java.util.Map<String, List<Path>> present = pathsByPort();
             int connected = 0;
             List<String> portFailures = new ArrayList<>();
             // one time budget for all the endpoint's ports, as connect-all had: unreachable ports
             // do not add up while the caller holds the agent-wide connect lock
             long deadline = sys.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(endpointTimeoutMillis);
             for (Target t : targets) {
-                if (present.contains(t.port())) {
+                List<Path> existing = present.get(t.port());
+                if (existing != null) {
                     connected++;
+                    List<Path> stale = withoutKeysOf(existing, t);
+                    if (!stale.isEmpty()) {
+                        movePort(t, existing, stale, deadline);
+                    }
                     continue;
                 }
                 long remaining = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - sys.nanoTime());
@@ -352,6 +356,214 @@ class LightbitsNvmeHost {
             failures.add(endpoint + " (no data port could be connected: " + portFailures + ")");
         }
         return noEndpointAnswered("connecting the advertised data ports failed", failures);
+    }
+
+    /** This host's Lightbits paths by port ({@link Target#port()}). */
+    private java.util.Map<String, List<Path>> pathsByPort() {
+        java.util.Map<String, List<Path>> present = new java.util.HashMap<>();
+        for (Path p : paths()) {
+            present.computeIfAbsent(p.subsysNqn + " " + addressPart(p.address, "traddr") + ":" + addressPart(p.address, "trsvcid"),
+                    k -> new ArrayList<>()).add(p);
+        }
+        return present;
+    }
+
+    /**
+     * Move the host's existing paths to the ports of {@code targets} onto new paths with the
+     * targets' keys, as a connect does, without making a path to a port the host has none to: a
+     * host connect uses it. All ports share one time budget. Returns the number of ports moved.
+     */
+    int movePathsInPlace(List<Target> targets, long timeoutMillis) {
+        java.util.Map<String, List<Path>> present = pathsByPort();
+        long deadline = sys.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        int moved = 0;
+        for (Target t : targets) {
+            List<Path> existing = present.get(t.port());
+            if (existing == null) {
+                continue;
+            }
+            List<Path> stale = withoutKeysOf(existing, t);
+            if (!stale.isEmpty()) {
+                movePort(t, existing, stale, deadline);
+                moved++;
+            }
+        }
+        return moved;
+    }
+
+    /**
+     * The paths of a port that do not hold the keys {@code t} connects with: a host key (and, for
+     * two-way, a controller key) other than the current one, or none. A path whose key attribute
+     * the kernel does not have (no in-band authentication support) cannot be judged and is kept.
+     */
+    private List<Path> withoutKeysOf(List<Path> paths, Target t) {
+        List<Path> stale = new ArrayList<>();
+        for (Path p : paths) {
+            if (lacks(p, "dhchap_secret", option(t.options, "dhchap_secret"))
+                    || lacks(p, "dhchap_ctrl_secret", option(t.options, "dhchap_ctrl_secret"))) {
+                stale.add(p);
+            }
+        }
+        return stale;
+    }
+
+    /**
+     * The port has a live path with the keys now (an earlier move whose disconnect failed). The
+     * state is read again from sysfs rather than taken from the snapshot the ports were listed
+     * from: moving earlier ports can take a while, and a path that failed meanwhile must not
+     * count, or the old paths would be dropped with nothing live left on the port.
+     */
+    private boolean liveKeyedPath(List<Path> existing, List<Path> stale) {
+        for (Path p : existing) {
+            if (!stale.contains(p) && "live".equals(trimmed(sys.read("/sys/class/nvme/" + p.controller + "/state")))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String trimmed(String s) {
+        return s == null ? null : s.trim();
+    }
+
+    private long millisLeft(long deadline) {
+        return java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - sys.nanoTime());
+    }
+
+    /**
+     * The kernel's native NVMe multipath is on. Without it a namespace hangs below one controller,
+     * so disconnecting a controller removes the device a VM uses: paths are then never moved.
+     */
+    private boolean nativeMultipath() {
+        String mp = sys.read("/sys/module/nvme_core/parameters/multipath");
+        return mp != null && mp.trim().equalsIgnoreCase("Y");
+    }
+
+    private boolean lacks(Path p, String attribute, String key) {
+        if (key == null) {
+            return false;
+        }
+        String file = "/sys/class/nvme/" + p.controller + "/" + attribute;
+        if (!sys.exists(file)) {
+            return false;
+        }
+        String held = sys.read(file);
+        return held == null || !held.trim().equals(key);
+    }
+
+    /** The value of one option in a /dev/nvme-fabrics options string, or null. */
+    static String option(String options, String name) {
+        for (String o : options.split(",")) {
+            if (o.startsWith(name + "=")) {
+                return o.substring(name.length() + 1);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Move a port onto a path with the current keys without a pause in I/O: make a second
+     * controller to the same port with the keys ({@code duplicate_connect}), then disconnect the
+     * old one; the kernel's native multipath keeps the namespaces on the other paths meanwhile
+     * (lab: guest writes went on through the replacement of every path); without native multipath
+     * nothing is moved. When the new path cannot
+     * be made (for example the cluster enforces authentication and has not taken the new key yet),
+     * the old one is kept and the next connect tries again. When the port has a live path with the
+     * keys already (an earlier move whose disconnect failed), only the old ones go. Everything,
+     * the disconnects included, stays within {@code deadline} (the connect's shared time budget):
+     * old paths not reached in time are kept for the next connect.
+     */
+    private void movePort(Target t, List<Path> existing, List<Path> stale, long deadline) {
+        if (!nativeMultipath()) {
+            LOG.warn("Lightbits: path(s) {} to {} do not hold this host's current in-band authentication key(s), and are not"
+                    + " moved in place: native NVMe multipath is off on this host (nvme_core.multipath), so disconnecting a"
+                    + " path would remove the device a VM uses. Move the host in maintenance: disconnect its Lightbits paths"
+                    + " while it runs no VMs, then reconnect it", stale, t);
+            return;
+        }
+        if (!liveKeyedPath(existing, stale)) {
+            long remainingMillis = millisLeft(deadline);
+            if (remainingMillis <= 0) {
+                LOG.warn("Lightbits: path(s) {} to {} do not hold this host's current in-band authentication key(s); not moved now"
+                        + " (the connect's time ran out), the next connect tries again", stale, t);
+                return;
+            }
+            try {
+                sys.connectFabrics(t.options + ",duplicate_connect", remainingMillis);
+            } catch (RuntimeException e) {
+                LOG.warn("Lightbits: path(s) {} to {} do not hold this host's current in-band authentication key(s), and a new"
+                        + " path with them could not be made ({}); the old path is kept and the next connect tries again", stale, t,
+                        e.getMessage());
+                return;
+            }
+        }
+        for (Path p : stale) {
+            if (!replacementHasNamespacesOf(t, stale, p, deadline)) {
+                LOG.warn("Lightbits: made a path to {} with this host's current in-band authentication key(s); the old path {}"
+                        + " is kept for now (the new path has not attached all its namespaces in the connect's time), the next"
+                        + " connect disconnects it", t, p.controller);
+                continue;
+            }
+            long left = millisLeft(deadline);
+            if (left <= 0) {
+                LOG.warn("Lightbits: made a path to {} with this host's current in-band authentication key(s); the old path {}"
+                        + " is kept for now (the connect's time ran out), the next connect disconnects it", t, p.controller);
+                continue;
+            }
+            Result r = sys.run(Math.min(30_000, left), "nvme", "disconnect", "-d", p.controller);
+            if (r.ok() && !sys.exists("/sys/class/nvme/" + p.controller)) {
+                LOG.info("Lightbits: moved {} onto a new path with this host's current in-band authentication key(s);"
+                        + " disconnected the old path {}", t, p.controller);
+            } else {
+                LOG.warn("Lightbits: made a path to {} with this host's current in-band authentication key(s), but the old path {}"
+                        + " could not be disconnected (exit {}: {}); the next connect tries again, or disconnect it by hand"
+                        + " (nvme disconnect -d {})", t, p.controller, r.exit, r.output, p.controller);
+            }
+        }
+    }
+
+    /**
+     * Wait, within {@code deadline}, until the port's live paths with the keys carry every
+     * namespace the old path {@code old} carries. A new controller is made before the kernel has
+     * scanned its namespaces; disconnecting the old path first could leave a namespace with no path
+     * for a moment, and the kernel then removes the device a VM uses. Both sides are read again on
+     * each poll, so a namespace attached to the old path during the wait counts too. A namespace
+     * attached between the last check and the disconnect is not covered (the kernel scans new
+     * namespaces on its own); the window is a few milliseconds and is accepted, and the new path
+     * picks the namespace up at its own scan.
+     */
+    private boolean replacementHasNamespacesOf(Target t, List<Path> stale, Path old, long deadline) {
+        java.util.Set<String> staleNames = new java.util.HashSet<>();
+        for (Path s : stale) {
+            staleNames.add(s.controller);
+        }
+        while (true) {
+            java.util.Set<String> covered = new java.util.HashSet<>();
+            for (Path p : pathsByPort().getOrDefault(t.port(), List.of())) {
+                if (!staleNames.contains(p.controller) && p.live()) {
+                    covered.addAll(namespaceIds(p.controller));
+                }
+            }
+            if (covered.containsAll(namespaceIds(old.controller))) {
+                return true;
+            }
+            if (millisLeft(deadline) <= 0) {
+                return false;
+            }
+            sys.sleep(Math.min(200, Math.max(1, millisLeft(deadline))));
+        }
+    }
+
+    /** The namespace ids a controller has a path to (its nvme<s>c<c>n<id> entries). */
+    private java.util.Set<String> namespaceIds(String controller) {
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        for (String e : sys.list("/sys/class/nvme/" + controller)) {
+            java.util.regex.Matcher m = NAMESPACE_PATH.matcher(e);
+            if (m.matches()) {
+                ids.add(m.group(1));
+            }
+        }
+        return ids;
     }
 
     /** One field ({@code traddr}, {@code trsvcid}) of a controller's sysfs address, or "" if absent. */
@@ -651,10 +863,9 @@ class LightbitsNvmeHost {
         if (!unsafe.isEmpty()) {
             throw new CloudRuntimeException("Lightbits: the pool uses two-way in-band authentication, but path(s) " + unsafe
                     + " of subsystem " + subsystem.trim() + " on this host do not hold its current controller key, so the host"
-                    + " would not check the cluster on them; the volume is not handed over. Move the host onto two-way paths"
-                    + " in the host order of INSTALL.md (\"In-band authentication\"): migrate its VMs to hosts already moved"
-                    + " (CloudStack stops a VM that maintenance cannot migrate), put it in maintenance, disconnect its Lightbits"
-                    + " paths (nvme disconnect -n " + subsystem.trim() + "), cancel maintenance and reconnect the host."
+                    + " would not check the cluster on them; the volume is not handed over. A connect of the pool moves such"
+                    + " paths in place; reconnect the host (cmk reconnect host) and see the agent log for why a path was not"
+                    + " moved. A path that cannot be moved can be disconnected by hand (nvme disconnect -d <controller>)."
                     + " Running VMs are not affected.");
         }
     }

@@ -77,11 +77,8 @@ Read INSTALL.md ("In-band authentication") before turning on enforcement on the 
   host also accepts a target that does not ask for authentication, so two-way complements an
   isolated storage network rather than replacing it (INSTALL.md, "What two-way checks").
 - **Two-way for all pools of a cluster, or none.** A one-way pool of the same cluster connects
-  with the host key only, and its paths also carry the two-way pool's volumes; the host is then
-  reported not ready for the two-way pool.
-- **Turning two-way on with running VMs needs a host order.** A migration onto a host whose
-  paths do not yet hold its controller key is refused, so follow the host order in INSTALL.md:
-  empty one host before turning the option on, and migrate VMs by hand onto moved hosts.
+  new paths with the host key only, and its paths also carry the two-way pool's volumes; the
+  host is reported not ready for the two-way pool until that pool's next connect moves them.
 
 ## Known issues
 

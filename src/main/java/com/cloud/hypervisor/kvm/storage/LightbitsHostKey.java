@@ -488,7 +488,9 @@ public class LightbitsHostKey {
         String ctrl = twoWay ? ensureCtrlKey() : null;
         synchronized (LOCK) {
             try {
-                Files.deleteIfExists(twoWayConfigFile(poolUuid));
+                if (poolUuid != null) {
+                    Files.deleteIfExists(twoWayConfigFile(poolUuid));
+                }
                 String nqn = read(nvmeDir.resolve("hostnqn"));
                 if (nqn == null || !HOST_NQN.matcher(nqn).matches()) {
                     throw new CloudRuntimeException("Lightbits: this host's NQN (" + nvmeDir.resolve("hostnqn") + ") is missing or not an NQN");

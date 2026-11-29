@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -46,6 +47,7 @@ class LightbitsNvmeHostTest {
         final Map<String, String> files = new HashMap<>();
         final Map<String, String> links = new HashMap<>();
         final List<String> commands = new ArrayList<>();
+        final Map<String, Long> timeouts = new HashMap<>();
         final Map<String, LightbitsNvmeHost.Result> results = new HashMap<>();
         Runnable onRescan = () -> { };
         Runnable onConnect = () -> { };
@@ -81,11 +83,16 @@ class LightbitsNvmeHostTest {
         public LightbitsNvmeHost.Result run(long timeoutMillis, String... argv) {
             String cmd = String.join(" ", argv);
             commands.add(cmd);
+            timeouts.put(cmd, timeoutMillis);
             if (cmd.startsWith("nvme ns-rescan")) {
                 onRescan.run();
             }
             if (cmd.startsWith("nvme connect-all")) {
                 onConnect.run();
+            }
+            if (cmd.startsWith("nvme disconnect -d ") && disconnectRemoves && !results.containsKey(cmd)) {
+                String dir = "/sys/class/nvme/" + cmd.substring("nvme disconnect -d ".length()) + "/";
+                files.keySet().removeIf(k -> k.startsWith(dir));
             }
             if (cmd.startsWith("nvme disconnect -n ") && disconnectRemoves) {
                 // like the kernel: a subsystem goes away with its last controller
@@ -107,10 +114,18 @@ class LightbitsNvmeHostTest {
             return new LightbitsNvmeHost.Result(0, "");
         }
 
-        @Override public boolean exists(String path) { return links.containsKey(path) || files.containsKey(path); }
+        /** A file, a link, or a directory (any file below it), like a sysfs controller directory. */
+        @Override public boolean exists(String path) {
+            return links.containsKey(path) || files.containsKey(path) || files.keySet().stream().anyMatch(k -> k.startsWith(path + "/"));
+        }
         @Override public String read(String path) { return unreadable.contains(path) ? null : files.get(path); }
         @Override public String canonical(String path) { return links.get(path); }
-        @Override public void sleep(long millis) { slept++; }
+        Runnable onSleep = () -> { };
+        @Override public void sleep(long millis) {
+            slept++;
+            nanos += java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(millis);
+            onSleep.run();
+        }
 
         @Override
         public List<String> listOrNull(String dir) {
@@ -563,6 +578,226 @@ class LightbitsNvmeHostTest {
         assertFalse(target("10.0.0.2").toString().contains("DHHC-1"), "a target prints without its keys");
     }
 
+    private void keys(String ctrl, String hostKey, String ctrlKey) {
+        sys.files.put("/sys/module/nvme_core/parameters/multipath", "Y");
+        sys.files.put("/sys/class/nvme/" + ctrl + "/dhchap_secret", hostKey);
+        sys.files.put("/sys/class/nvme/" + ctrl + "/dhchap_ctrl_secret", ctrlKey);
+    }
+
+    private List<String> disconnects() {
+        return sys.commands.stream().filter(c -> c.startsWith("nvme disconnect")).collect(java.util.stream.Collectors.toList());
+    }
+
+    @Test
+    void aPathWithoutTheCurrentKeysIsMovedInPlaceNewPathFirst() {
+        sys.controller("nvme1", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme1", "none", "none");                                   // one-way path made before two-way
+        sys.controller("nvme2", "traddr=10.0.0.2,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme2", "DHHC-1:00:host:", "DHHC-1:00:old-ctrl:");          // a controller key replaced since
+        List<Integer> disconnectsBeforeEachConnect = new ArrayList<>();
+        sys.onConnect = () -> disconnectsBeforeEachConnect.add(disconnects().size());
+        assertTrue(host.connectDirect(List.of("10.0.0.1:8009"), 1000, endpoint -> List.of(target("10.0.0.1"), target("10.0.0.2"))));
+        assertEquals(List.of(0, 1), disconnectsBeforeEachConnect,
+                "each port's new path is made before its old one is disconnected");
+        assertEquals(2, sys.fabrics.size());
+        assertTrue(sys.fabrics.stream().allMatch(o -> o.endsWith(",duplicate_connect")), "a second controller next to the old one");
+        assertTrue(sys.fabrics.get(0).contains("traddr=10.0.0.1,") && sys.fabrics.get(1).contains("traddr=10.0.0.2,"));
+        assertTrue(sys.fabrics.stream().allMatch(o -> o.contains("dhchap_ctrl_secret=DHHC-1:00:ctrl:")));
+        assertEquals(List.of("nvme disconnect -d nvme1", "nvme disconnect -d nvme2"), disconnects());
+        assertTrue(sys.commands.stream().noneMatch(c -> c.contains("DHHC-1")), "no key on any command line");
+    }
+
+    @Test
+    void aPathWithTheCurrentKeysIsLeftAlone() {
+        sys.controller("nvme1", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme1", "DHHC-1:00:host:", "DHHC-1:00:ctrl:");
+        assertTrue(host.connectDirect(List.of("10.0.0.1:8009"), 1000, endpoint -> List.of(target("10.0.0.1"))));
+        assertTrue(sys.fabrics.isEmpty());
+        assertTrue(disconnects().isEmpty());
+    }
+
+    @Test
+    void aOneWayConnectDoesNotMoveATwoWayPath() {
+        sys.controller("nvme1", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme1", "DHHC-1:00:host:", "DHHC-1:00:ctrl:");
+        LightbitsNvmeHost.Target oneWay = new LightbitsNvmeHost.Target(NQN, "10.0.0.1", "4420",
+                "transport=tcp,traddr=10.0.0.1,trsvcid=4420,nqn=" + NQN + ",dhchap_secret=DHHC-1:00:host:");
+        assertTrue(host.connectDirect(List.of("10.0.0.1:8009"), 1000, endpoint -> List.of(oneWay)));
+        assertTrue(sys.fabrics.isEmpty(), "the host key matches; the controller key is not the one-way pool's business");
+        assertTrue(disconnects().isEmpty());
+    }
+
+    @Test
+    void aOneWayConnectMovesAPathWithAnOldHostKey() {
+        sys.controller("nvme1", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme1", "DHHC-1:00:old-host:", "none");
+        LightbitsNvmeHost.Target oneWay = new LightbitsNvmeHost.Target(NQN, "10.0.0.1", "4420",
+                "transport=tcp,traddr=10.0.0.1,trsvcid=4420,nqn=" + NQN + ",dhchap_secret=DHHC-1:00:host:");
+        assertTrue(host.connectDirect(List.of("10.0.0.1:8009"), 1000, endpoint -> List.of(oneWay)));
+        assertEquals(1, sys.fabrics.size());
+        assertEquals(List.of("nvme disconnect -d nvme1"), disconnects());
+    }
+
+    @Test
+    void theOldPathIsKeptWhenTheNewOneCannotBeMade() {
+        sys.controller("nvme1", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme1", "none", "none");
+        sys.fabricsErrors.put("10.0.0.1", "Key was rejected by service");
+        assertTrue(host.connectDirect(List.of("10.0.0.1:8009"), 1000, endpoint -> List.of(target("10.0.0.1"))),
+                "the port still has its path: the endpoint answered");
+        assertEquals(1, sys.fabrics.size());
+        assertTrue(disconnects().isEmpty(), "never drop the only path to a port before its replacement is there");
+    }
+
+    @Test
+    void anOldPathLeftNextToAKeyedOneIsDisconnectedWithoutAnotherController() {
+        sys.controller("nvme1", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme1", "none", "none");
+        sys.controller("nvme4", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme4", "DHHC-1:00:host:", "DHHC-1:00:ctrl:");
+        assertTrue(host.connectDirect(List.of("10.0.0.1:8009"), 1000, endpoint -> List.of(target("10.0.0.1"))));
+        assertTrue(sys.fabrics.isEmpty());
+        assertEquals(List.of("nvme disconnect -d nvme1"), disconnects());
+    }
+
+    @Test
+    void aFailedDisconnectOfTheOldPathDoesNotFailTheConnect() {
+        sys.controller("nvme1", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme1", "none", "none");
+        sys.results.put("nvme disconnect -d nvme1", new LightbitsNvmeHost.Result(1, "busy"));
+        assertTrue(host.connectDirect(List.of("10.0.0.1:8009"), 1000, endpoint -> List.of(target("10.0.0.1"))));
+        assertEquals(1, sys.fabrics.size());
+        assertEquals(List.of("nvme disconnect -d nvme1"), disconnects());
+    }
+
+    @Test
+    void aHostConnectMovesExistingPathsButMakesNoNewOne() {
+        sys.controller("nvme1", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme1", "none", "none");
+        assertEquals(1, host.movePathsInPlace(List.of(target("10.0.0.1"), target("10.0.0.2")), 1000));
+        assertEquals(1, sys.fabrics.size(), "only the port the host had a path to");
+        assertTrue(sys.fabrics.get(0).contains("traddr=10.0.0.1,") && sys.fabrics.get(0).endsWith(",duplicate_connect"));
+        assertEquals(List.of("nvme disconnect -d nvme1"), disconnects());
+    }
+
+    @Test
+    void nothingIsMovedWithoutNativeMultipath() {
+        sys.controller("nvme1", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme1", "none", "none");
+        sys.files.put("/sys/module/nvme_core/parameters/multipath", "N");   // a namespace hangs below its controller
+        assertTrue(host.connectDirect(List.of("10.0.0.1:8009"), 1000, endpoint -> List.of(target("10.0.0.1"))));
+        assertTrue(sys.fabrics.isEmpty());
+        assertTrue(disconnects().isEmpty(), "disconnecting would remove the device a VM uses");
+        sys.files.remove("/sys/module/nvme_core/parameters/multipath");     // unreadable: the same
+        assertEquals(1, host.movePathsInPlace(List.of(target("10.0.0.1")), 1000));
+        assertTrue(sys.fabrics.isEmpty());
+        assertTrue(disconnects().isEmpty());
+    }
+
+    @Test
+    void aKeyedPathThatIsNotLiveDoesNotReplaceTheOldOne() {
+        sys.controller("nvme1", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme1", "none", "none");
+        sys.controller("nvme4", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "connecting");
+        keys("nvme4", "DHHC-1:00:host:", "DHHC-1:00:ctrl:");
+        assertTrue(host.connectDirect(List.of("10.0.0.1:8009"), 1000, endpoint -> List.of(target("10.0.0.1"))));
+        assertEquals(1, sys.fabrics.size(), "a live path with the keys is made first");
+        assertEquals(List.of("nvme disconnect -d nvme1"), disconnects());
+    }
+
+    @Test
+    void aKeyedPathThatFailedWhileAnEarlierPortMovedIsReplacedBeforeTheOldOneGoes() {
+        sys.controller("nvme1", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme1", "none", "none");
+        sys.controller("nvme2", "traddr=10.0.0.2,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme2", "none", "none");
+        sys.controller("nvme5", "traddr=10.0.0.2,trsvcid=4420,src_addr=10.0.0.9", "live");   // live when the ports are listed
+        keys("nvme5", "DHHC-1:00:host:", "DHHC-1:00:ctrl:");
+        sys.onConnect = () -> sys.files.put("/sys/class/nvme/nvme5/state", "connecting");    // fails while port 1 moves
+        assertTrue(host.connectDirect(List.of("10.0.0.1:8009"), 1000, endpoint -> List.of(target("10.0.0.1"), target("10.0.0.2"))));
+        assertEquals(2, sys.fabrics.size(), "port 2 gets a new keyed path: its earlier one is no longer live");
+        assertTrue(sys.fabrics.get(1).contains("traddr=10.0.0.2,") && sys.fabrics.get(1).endsWith(",duplicate_connect"));
+        assertEquals(List.of("nvme disconnect -d nvme1", "nvme disconnect -d nvme2"), disconnects());
+    }
+
+    @Test
+    void theDisconnectsStayWithinTheConnectsTime() {
+        sys.controller("nvme1", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme1", "none", "none");
+        sys.fabricsDelayMillis = 400;
+        assertEquals(1, host.movePathsInPlace(List.of(target("10.0.0.1")), 1000));
+        assertEquals(List.of("nvme disconnect -d nvme1"), disconnects(), "a fast replacement still drops its old path");
+        assertEquals(600L, sys.timeouts.get("nvme disconnect -d nvme1"), "the disconnect gets only the time left");
+
+        sys.commands.clear();
+        sys.fabrics.clear();
+        sys.controller("nvme2", "traddr=10.0.0.2,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme2", "none", "none");
+        sys.fabricsDelayMillis = 1000;                                       // the new path takes all the time
+        assertEquals(1, host.movePathsInPlace(List.of(target("10.0.0.2")), 1000));
+        assertEquals(1, sys.fabrics.size());
+        assertTrue(disconnects().isEmpty(), "the old path is kept for the next connect");
+        assertTrue(sys.exists("/sys/class/nvme/nvme2"));
+    }
+
+    private void keyedReplacement(String ctrl, String address) {
+        sys.controller(ctrl, address, "live");
+        sys.files.put("/sys/class/nvme/" + ctrl + "/dhchap_secret", "DHHC-1:00:host:");
+        sys.files.put("/sys/class/nvme/" + ctrl + "/dhchap_ctrl_secret", "DHHC-1:00:ctrl:");
+    }
+
+    @Test
+    void theOldPathGoesOnlyOnceTheNewOneCarriesItsNamespaces() {
+        String addr = "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9";
+        sys.controller("nvme1", addr, "live");
+        keys("nvme1", "none", "none");
+        sys.files.put("/sys/class/nvme/nvme1/nvme3c1n2/dev", "259:1");      // the volume a VM uses, only via this port
+        sys.onConnect = () -> keyedReplacement("nvme6", addr);              // the controller is there, its scan is not
+        sys.onSleep = () -> sys.files.put("/sys/class/nvme/nvme6/nvme3c6n2/dev", "259:2");
+        assertTrue(host.connectDirect(List.of("10.0.0.1:8009"), 1000, endpoint -> List.of(target("10.0.0.1"))));
+        assertTrue(sys.slept > 0, "waited for the new path's namespace scan");
+        assertEquals(List.of("nvme disconnect -d nvme1"), disconnects());
+    }
+
+    @Test
+    void aNamespaceAttachedToTheOldPathDuringTheWaitIsWaitedForToo() {
+        String addr = "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9";
+        sys.controller("nvme1", addr, "live");
+        keys("nvme1", "none", "none");
+        sys.files.put("/sys/class/nvme/nvme1/nvme3c1n2/dev", "259:1");
+        sys.onConnect = () -> keyedReplacement("nvme6", addr);
+        sys.onSleep = () -> {
+            if (sys.slept == 1) {
+                sys.files.put("/sys/class/nvme/nvme6/nvme3c6n2/dev", "259:2");   // the first volume reaches the new path
+                sys.files.put("/sys/class/nvme/nvme1/nvme3c1n3/dev", "259:3");   // a volume attached meanwhile, old path only
+            } else {
+                sys.files.put("/sys/class/nvme/nvme6/nvme3c6n3/dev", "259:4");
+            }
+        };
+        assertTrue(host.connectDirect(List.of("10.0.0.1:8009"), 1000, endpoint -> List.of(target("10.0.0.1"))));
+        assertEquals(2, sys.slept, "waited for the volume attached during the wait as well");
+        assertEquals(List.of("nvme disconnect -d nvme1"), disconnects());
+    }
+
+    @Test
+    void theOldPathIsKeptWhenTheNewOneHasNotItsNamespacesInTime() {
+        String addr = "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9";
+        sys.controller("nvme1", addr, "live");
+        keys("nvme1", "none", "none");
+        sys.files.put("/sys/class/nvme/nvme1/nvme3c1n2/dev", "259:1");
+        sys.onConnect = () -> keyedReplacement("nvme6", addr);              // its scan never finishes
+        assertEquals(1, host.movePathsInPlace(List.of(target("10.0.0.1")), 1000));
+        assertTrue(disconnects().isEmpty(), "the namespace would lose its only path");
+        assertTrue(sys.nanos <= java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(1200), "the wait stays within the connect's time");
+    }
+
+    @Test
+    void optionReadsOneValue() {
+        assertEquals("b", LightbitsNvmeHost.option("a=1,x=b,c=3", "x"));
+        assertNull(LightbitsNvmeHost.option("a=1,c=3", "x"));
+        assertNull(LightbitsNvmeHost.option("ax=1", "x"));
+    }
+
     @Test
     void aTwoWayConnectGoesOnWhenSomePortsFailAndTriesTheNextEndpointWhenAllDo() {
         sys.fabricsErrors.put("10.0.0.2", "Operation already in progress");   // made meanwhile: connected
@@ -716,7 +951,11 @@ class LightbitsNvmeHostTest {
         assertEquals(List.of("nvme3"), host.dropNewPathsWithoutCtrlKey(before, ctrl));
         assertTrue(sys.commands.contains("nvme disconnect -d nvme3"), sys.commands.toString());
         assertTrue(sys.commands.stream().noneMatch(c -> c.equals("nvme disconnect -d nvme1")), "an older path is left alone");
+        assertFalse(sys.exists("/sys/class/nvme/nvme3"), "the dropped path is gone");
 
+        // the same kind of path made again, and this time its disconnect fails (the controller stays)
+        sys.controller("nvme3", "traddr=10.0.0.3,trsvcid=4420", "live");
+        sys.files.put("/sys/class/nvme/nvme3/dhchap_ctrl_secret", "none");
         sys.results.put("nvme disconnect -d nvme3", new LightbitsNvmeHost.Result(1, "failed"));
         CloudRuntimeException e = assertThrows(CloudRuntimeException.class, () -> host.dropNewPathsWithoutCtrlKey(before, ctrl));
         assertTrue(e.getMessage().contains("could not be disconnected"), e.getMessage());
@@ -734,7 +973,10 @@ class LightbitsNvmeHostTest {
         assertThrows(CloudRuntimeException.class, () -> host.dropNewPathsWithoutCtrlKey(next, ctrl));
         sys.results.remove("nvme disconnect -d nvme3");
         assertEquals(List.of("nvme3"), host.dropNewPathsWithoutCtrlKey(next, ctrl), "dropped once the disconnect works");
-        // (the fake keeps nvme3 in sysfs) once dropped it is no longer rejected: an old path again, left alone
+        assertFalse(sys.exists("/sys/class/nvme/nvme3"), "the dropped path is gone");
+        // once dropped it is no longer rejected: a controller of that name listed before the connect is an old path, left alone
+        sys.controller("nvme3", "traddr=10.0.0.3,trsvcid=4420", "live");
+        sys.files.put("/sys/class/nvme/nvme3/dhchap_ctrl_secret", "none");
         assertEquals(List.of(), host.dropNewPathsWithoutCtrlKey(next, ctrl));
     }
 

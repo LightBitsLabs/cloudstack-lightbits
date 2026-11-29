@@ -100,6 +100,29 @@ public class LightbitsGetHostNqnCommand extends Command {
         return keyScope;
     }
 
+    /**
+     * Move this host's existing paths of the pool's cluster that do not hold its current keys onto
+     * new paths with them, before they are counted (LightbitsStorageAdaptor#movePathsInPlace), and
+     * whether the pool is two-way. False from an older management server, and during a key
+     * rotation: nothing is moved.
+     */
+    private boolean movePaths;
+    private boolean moveTwoWay;
+
+    public LightbitsGetHostNqnCommand withMovePaths(boolean twoWay) {
+        this.movePaths = true;
+        this.moveTwoWay = twoWay;
+        return this;
+    }
+
+    public boolean isMovePaths() {
+        return movePaths;
+    }
+
+    public boolean isMoveTwoWay() {
+        return moveTwoWay;
+    }
+
     public java.util.List<String> getEndpoints() {
         return endpoints;
     }

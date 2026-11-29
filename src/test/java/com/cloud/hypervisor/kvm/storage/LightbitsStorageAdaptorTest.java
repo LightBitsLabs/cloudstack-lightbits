@@ -410,11 +410,84 @@ class LightbitsStorageAdaptorTest {
         sys.files.put("/proc/4711/fd/21", "");
         sys.links.put("/proc/4711/fd/21", "/dev/nvme3n2");
         assertNotNull(a.getPhysicalDisk(VOL, twoWay));
-        // a handoff goes through the connect, which still refuses
+        // a handoff goes through the connect, which still refuses while the path cannot be moved
+        sys.fabricsErrors.put("10.0.1.1", "Key was rejected by service");
         sys.results.put("nvme discover -t tcp -a 10.0.1.1 -s 8009 -o json", new LightbitsNvmeHost.Result(0,
                 "{\"genctr\":1,\"records\":[{\"trtype\":\"tcp\",\"subtype\":\"nvme subsystem\",\"traddr\":\"10.0.1.1\","
                         + "\"trsvcid\":\"4420\",\"subnqn\":\"" + NQN + "\"}]}"));
         e = assertThrows(CloudRuntimeException.class, () -> a.connectPhysicalDisk(VOL, twoWay, null, false));
         assertTrue(e.getMessage().contains("not handed over"), e.getMessage());
+    }
+
+    @Test
+    void aTwoWayVmStartOnAHostNotMovedYetMovesItsPathsAndGoesOn(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tmp) throws Exception {
+        java.nio.file.Files.writeString(tmp.resolve("hostnqn"), "nqn.2014-08.org.nvmexpress:uuid:60c10b61-c740-478c-a800-402344d475c9");
+        LightbitsStorageAdaptor a = new LightbitsStorageAdaptor(new LightbitsNvmeHost(sys), new LightbitsHostKey(tmp.resolve("lightbits"), tmp,
+                (Integer) java.nio.file.Files.getAttribute(tmp, "unix:uid")));
+        KVMStoragePool twoWay = a.createStoragePool(POOL_B, "10.0.1.1", 443, "/proj", null, StoragePoolType.IscsiLUN,
+                Map.of(LightbitsStorageAdaptor.DETAIL_NVME_DISCOVERY, "10.0.1.1", LightbitsStorageAdaptor.DETAIL_INBAND_AUTH, "true",
+                        LightbitsStorageAdaptor.DETAIL_INBAND_TWO_WAY, "true"), true);
+        sys.files.put("/sys/module/nvme_core/parameters/multipath", "Y");
+        sys.controller("nvme3", "traddr=10.0.1.1,trsvcid=4420", "live");
+        sys.files.put("/sys/class/nvme/nvme3/dhchap_secret", "none");        // a one-way path made before two-way
+        sys.files.put("/sys/class/nvme/nvme3/dhchap_ctrl_secret", "none");
+        deviceAppears();
+        sys.results.put("nvme discover -t tcp -a 10.0.1.1 -s 8009 -o json", new LightbitsNvmeHost.Result(0,
+                "{\"genctr\":1,\"records\":[{\"trtype\":\"tcp\",\"subtype\":\"nvme subsystem\",\"traddr\":\"10.0.1.1\","
+                        + "\"trsvcid\":\"4420\",\"subnqn\":\"" + NQN + "\"}]}"));
+        // the kernel makes the second controller with the keys it was given
+        sys.onConnect = () -> {
+            String o = sys.fabrics.get(sys.fabrics.size() - 1);
+            sys.controller("nvme7", "traddr=10.0.1.1,trsvcid=4420", "live");
+            sys.files.put("/sys/class/nvme/nvme7/dhchap_secret", LightbitsNvmeHost.option(o, "dhchap_secret"));
+            sys.files.put("/sys/class/nvme/nvme7/dhchap_ctrl_secret", LightbitsNvmeHost.option(o, "dhchap_ctrl_secret"));
+        };
+        // the agent looks the disk up before it connects it (VM start): the lookup moves the paths
+        assertNotNull(a.getPhysicalDisk(VOL, twoWay));
+        assertEquals(1, sys.fabrics.size());
+        assertTrue(sys.fabrics.get(0).endsWith(",duplicate_connect"), "a second controller first");
+        assertTrue(sys.commands.contains("nvme disconnect -d nvme3"), "then the old path goes");
+        assertFalse(sys.files.containsKey("/sys/class/nvme/nvme3/subsysnqn"));
+        assertTrue(sys.commands.stream().noneMatch(c -> c.contains("DHHC-1")), "no key on any command line");
+        // and the handoff passes the check
+        assertTrue(a.connectPhysicalDisk(VOL, twoWay, null, false));
+    }
+
+    @Test
+    void aHostConnectMovesItsOwnPathsWithoutReadingTheCluster(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tmp)
+            throws Exception {
+        java.nio.file.Files.writeString(tmp.resolve("hostnqn"), "nqn.2014-08.org.nvmexpress:uuid:60c10b61-c740-478c-a800-402344d475c9");
+        LightbitsHostKey keys = new LightbitsHostKey(tmp.resolve("lightbits"), tmp, (Integer) java.nio.file.Files.getAttribute(tmp, "unix:uid"));
+        LightbitsNvmeHost nvme = new LightbitsNvmeHost(sys);
+        sys.controller("nvme3", "traddr=10.0.1.1,trsvcid=4420", "live");
+        sys.files.put("/sys/class/nvme/nvme3/dhchap_secret", keys.ensure());
+        sys.files.put("/sys/class/nvme/nvme3/dhchap_ctrl_secret", keys.ensureCtrlKey());
+        sys.commands.clear();
+        LightbitsStorageAdaptor.movePathsInPlace(nvme, keys, null, true);
+        assertTrue(sys.fabrics.isEmpty(), "every path holds the keys: nothing to do");
+
+        // a path without the controller key: without the cluster known, nothing is moved (another
+        // cluster's paths could not be told apart)
+        sys.files.put("/sys/module/nvme_core/parameters/multipath", "Y");
+        sys.files.put("/sys/class/nvme/nvme3/dhchap_ctrl_secret", "none");
+        LightbitsStorageAdaptor.movePathsInPlace(nvme, keys, null, true);
+        assertTrue(sys.fabrics.isEmpty());
+        // with it: moved to the same port, and the cluster's discovery is not read (it lists the
+        // subsystem only to a host with access to a volume)
+        LightbitsStorageAdaptor.movePathsInPlace(nvme, keys, NQN, true);
+        assertEquals(1, sys.fabrics.size());
+        assertTrue(sys.fabrics.get(0).contains("traddr=10.0.1.1,trsvcid=4420,nqn=" + NQN + ",") && sys.fabrics.get(0).endsWith(",duplicate_connect"));
+        assertTrue(sys.commands.contains("nvme disconnect -d nvme3"));
+        assertTrue(sys.commands.stream().noneMatch(c -> c.startsWith("nvme discover")), sys.commands.toString());
+        assertTrue(sys.commands.stream().noneMatch(c -> c.contains("DHHC-1")), "no key on any command line");
+
+        // another cluster's path is not this scope's business
+        sys.fabrics.clear();
+        sys.controller("nvme5", "traddr=10.0.2.1,trsvcid=4420", "live");
+        sys.files.put("/sys/class/nvme/nvme5/subsysnqn", "nqn.2016-01.com.lightbitslabs:uuid:00000000-0000-0000-0000-000000000009");
+        sys.files.put("/sys/class/nvme/nvme5/dhchap_secret", "none");
+        sys.files.put("/sys/class/nvme/nvme5/dhchap_ctrl_secret", "none");
+        LightbitsStorageAdaptor.movePathsInPlace(nvme, keys, NQN, true);
+        assertTrue(sys.fabrics.stream().noneMatch(o -> o.contains("traddr=10.0.2.1,")), sys.fabrics.toString());
     }
 }

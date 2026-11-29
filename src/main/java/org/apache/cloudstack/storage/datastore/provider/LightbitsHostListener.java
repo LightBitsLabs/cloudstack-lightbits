@@ -258,9 +258,14 @@ public class LightbitsHostListener implements HypervisorHostListener {
                 ? otherPoolGenerations(hostId, poolId, null, true) : otherGenerations;
         // a rotation also asks for the controller key: the new keys go to every pool of the host,
         // two-way ones included
-        Answer answer = agentMgr.easySend(hostId, new LightbitsGetHostNqnCommand(wantIps ? cfg.discoveryEndpoints() : null, wantAuth,
+        LightbitsGetHostNqnCommand nqnCommand = new LightbitsGetHostNqnCommand(wantIps ? cfg.discoveryEndpoints() : null, wantAuth,
                 wantAuth && (cfg.isInbandAuthTwoWay() || rotate)).withRotateKeys(rotate)
-                .withKeyScope(wantAuth ? scope : null));
+                .withKeyScope(wantAuth ? scope : null);
+        if (wantAuth && !rotate && scope != null) {
+            // only with the cluster known: the agent moves that cluster's paths and no other's
+            nqnCommand.withMovePaths(cfg.isInbandAuthTwoWay());
+        }
+        Answer answer = agentMgr.easySend(hostId, nqnCommand);
         boolean rotated = false;
         if (rotate && answer instanceof LightbitsGetHostNqnAnswer && answer.getResult()) {
             rotated = recordRotation(hostId, poolId, cfg.getInbandKeyGeneration(), (LightbitsGetHostNqnAnswer) answer);
@@ -297,6 +302,19 @@ public class LightbitsHostListener implements HypervisorHostListener {
                     setHostDetail(hostId, LightbitsTrustedHosts.perPool(HOST_SCOPE_DETAIL, poolId),
                             report.getKeyScope() == null ? HOST_WIDE : report.getKeyScope());
                     registerTrustedHost(hostId, poolId, hostNqn, report);
+                    if (!rotate && scope != null && stale(report)) {
+                        // The agent moved its paths before this registration: with enforcement on, a path
+                        // with a key the cluster did not have yet (a new controller key) could not be made.
+                        // Now that the keys are registered, ask once more, so the move and the readiness
+                        // count need no second reconnect.
+                        Answer again = agentMgr.easySend(hostId, new LightbitsGetHostNqnCommand(null, true, cfg.isInbandAuthTwoWay())
+                                .withKeyScope(scope).withMovePaths(cfg.isInbandAuthTwoWay()));
+                        if (again instanceof LightbitsGetHostNqnAnswer && again.getResult()
+                                && ((LightbitsGetHostNqnAnswer) again).getDhchapKey() != null
+                                && java.util.Objects.equals(((LightbitsGetHostNqnAnswer) again).getKeyScope(), report.getKeyScope())) {
+                            registerTrustedHost(hostId, poolId, hostNqn, (LightbitsGetHostNqnAnswer) again);
+                        }
+                    }
                     // An agent that does not know scopes answers without one: its keys are host-wide and
                     // shared by every in-band pool of the host, whatever cluster each is on.
                     boolean hostWide = scope != null && report.getKeyScope() == null;
@@ -434,6 +452,12 @@ public class LightbitsHostListener implements HypervisorHostListener {
      * paths without its current key, then log whether every host of the pool is ready for the cluster admin to
      * turn in-band authentication on. Failures are logged and retried at the next connect.
      */
+    /** The agent reports paths without its current key, or without its current controller key. */
+    private static boolean stale(LightbitsGetHostNqnAnswer report) {
+        return report.getDhchapKey() != null && ((report.getKeylessPaths() != null && report.getKeylessPaths() > 0)
+                || (report.getPathsWithoutCtrlKey() != null && report.getPathsWithoutCtrlKey() > 0));
+    }
+
     private void registerTrustedHost(long hostId, long poolId, String nqn, LightbitsGetHostNqnAnswer answer) {
         String key = answer.getDhchapKey();
         if (key == null) {
@@ -650,8 +674,8 @@ public class LightbitsHostListener implements HypervisorHostListener {
         } else {
             LOG.warn("Lightbits: the hosts of pool {} are NOT ready for in-band authentication; do not turn it on yet. Not"
                     + " registered: {}. With paths that do not hold the host's current key, none or an old one (they fail"
-                    + " at their next reconnect once it is on; put the host in maintenance, disconnect its Lightbits paths"
-                    + " and cancel maintenance, see INSTALL.md): {}.{}", poolId, unregistered, keyless,
+                    + " at their next reconnect once it is on; a host connect moves them in place, and the host's agent log"
+                    + " says why a path was not moved, see INSTALL.md, \"Moving paths in place\"): {}.{}", poolId, unregistered, keyless,
                     optionalNote);
         }
     }

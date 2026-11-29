@@ -6,10 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Changed
+- Turning in-band authentication or two-way on no longer needs a maintenance cycle per host.
+  At each connect of an in-band pool, a path that does not hold the host's current key (or,
+  for two-way, its current controller key) is replaced in place: the agent makes a second path
+  to the same port with the keys, then disconnects the old one, and I/O continues on the other
+  paths. A reconnect of each host after turning the option on is enough, and an attach, VM
+  start or migration onto a host not yet reconnected moves its paths first. If the new path
+  cannot be made, the old one is kept and the next connect tries again (the agent log says why).
+  The move needs native NVMe multipath (`nvme_core.multipath=Y`, the EL default).
 - A pool registration that fails at the first API call now says why: no API endpoint answered
   (check the addresses, the network and the TLS fingerprint; the token was not checked), the
-  connection broke or timed out after the request was sent, the cluster refused the token, the cluster has no such project, or the cluster answered with an
-  error. It no longer says "with the supplied credentials" when the cluster could not be reached.
+  connection broke or timed out after the request was sent, the cluster refused the token, the
+  cluster has no such project, or the cluster answered with an error. It no longer says "with the supplied credentials" when the cluster could not be reached.
 - When a VM starts, each of its volumes' NQN ACL is set to the VM's host alone; NQNs of other
   hosts, including any added by hand on the cluster, are removed (with `ipAcl=true`, the IP ACL
   follows). Attach to a running VM and live migration still add the host and keep the others,
@@ -17,6 +25,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   other hosts").
 
 ### Known limitations
+- Paths are moved in place only on hosts with native NVMe multipath; a host with
+  `nvme_core.multipath=N` is moved in maintenance, as before.
 - Attaches and live migrations take longer while a Lightbits node is down (in the lab, up to
   about 15 seconds more per attach); none fails. See
   [docs/known-limitations-and-issues.md](docs/known-limitations-and-issues.md).

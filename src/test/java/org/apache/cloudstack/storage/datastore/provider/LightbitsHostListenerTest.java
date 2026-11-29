@@ -33,6 +33,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -414,6 +415,45 @@ class LightbitsHostListenerTest {
                 .withRequestBody(matchingJsonPath("$.hostSecret", equalTo(KEY)))
                 .withRequestBody(matchingJsonPath("$.targetSecretType", equalTo("Disabled"))));
         assertFalse(nqnCommands().get(0).isTwoWay());
+        assertFalse(nqnCommands().get(0).isMovePaths(), "the pool's cluster is not known: no path is moved at a host connect");
+    }
+
+    @Test
+    void aHostConnectMovesPathsOnlyWithThePoolsClusterKnown() {
+        option(LightbitsPoolConfig.KEY_INBAND_AUTH, "true");
+        poolDetails.put("lightbits.subsystemnqn", "nqn.2016-01.com.lightbitslabs:uuid:9c17511f-50e4-4620-9d0f-dc139863abcf");
+        listener.hostConnect(HOST, POOL);
+        assertTrue(nqnCommands().get(0).isMovePaths(), "the agent moves that cluster's paths without the key");
+        assertFalse(nqnCommands().get(0).isMoveTwoWay());
+    }
+
+    @Test
+    void aHostWithPathsLeftWithoutTheNewKeysIsAskedOnceMoreAfterTheRegistration() {
+        option(LightbitsPoolConfig.KEY_INBAND_AUTH, "true");
+        option(LightbitsPoolConfig.KEY_INBAND_AUTH_TWO_WAY, "true");
+        poolDetails.put("lightbits.subsystemnqn", "nqn.2016-01.com.lightbitslabs:uuid:9c17511f-50e4-4620-9d0f-dc139863abcf");
+        int[] asked = {0};
+        // first answer: 3 paths could not be moved yet (the cluster did not have the controller key)
+        agent = cmd -> {
+            if (!(cmd instanceof LightbitsGetHostNqnCommand)) {
+                return new Answer(cmd);
+            }
+            LightbitsGetHostNqnCommand c = (LightbitsGetHostNqnCommand) cmd;
+            LightbitsGetHostNqnAnswer a = new LightbitsGetHostNqnAnswer(c, NQN, null);
+            a.withInbandAuth(KEY, 0, null);
+            a.withCtrlKey(CTRL, asked[0]++ == 0 ? 3 : 0);
+            return a;
+        };
+        listener.hostConnect(HOST, POOL);
+        assertEquals(2, nqnCommands().size(), "asked once more after the keys were registered");
+        assertTrue(nqnCommands().get(1).isMovePaths());
+        assertTrue(nqnCommands().get(1).isMoveTwoWay());
+        assertFalse(nqnCommands().get(1).isRotateKeys());
+
+        // nothing left to move: one command only
+        sent.clear();
+        listener.hostConnect(HOST, POOL);
+        assertEquals(1, nqnCommands().size());
     }
 
     @Test
@@ -437,8 +477,10 @@ class LightbitsHostListenerTest {
     void twoWayRegistersTheControllerKeyAsTheTargetSecret() {
         option(LightbitsPoolConfig.KEY_INBAND_AUTH, "true");
         option(LightbitsPoolConfig.KEY_INBAND_AUTH_TWO_WAY, "true");
+        poolDetails.put("lightbits.subsystemnqn", "nqn.2016-01.com.lightbitslabs:uuid:9c17511f-50e4-4620-9d0f-dc139863abcf");
         listener.hostConnect(HOST, POOL);
         assertTrue(nqnCommands().get(0).isTwoWay());
+        assertTrue(nqnCommands().get(0).isMoveTwoWay());
         wm.verify(putRequestedFor(urlEqualTo(P + "/trustedHostSecrets/" + TH_NAME))
                 .withRequestBody(matchingJsonPath("$.targetSecretType", equalTo("Enabled")))
                 .withRequestBody(matchingJsonPath("$.targetSecret", equalTo(CTRL))));
@@ -506,6 +548,7 @@ class LightbitsHostListenerTest {
         listener.hostConnect(HOST, POOL);
         assertTrue(nqnCommands().get(0).isRotateKeys());
         assertTrue(nqnCommands().get(0).isTwoWay(), "a rotation also asks for the controller key");
+        assertFalse(nqnCommands().get(0).isMovePaths(), "a rotation moves no path: it drops them");
         assertEquals("1", detail(LightbitsTrustedHosts.generationDetailKey(POOL)));
 
         sent.clear();
