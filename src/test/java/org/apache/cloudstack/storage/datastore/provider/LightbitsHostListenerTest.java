@@ -415,8 +415,7 @@ class LightbitsHostListenerTest {
                 .withRequestBody(matchingJsonPath("$.hostSecret", equalTo(KEY)))
                 .withRequestBody(matchingJsonPath("$.targetSecretType", equalTo("Disabled"))));
         assertFalse(nqnCommands().get(0).isTwoWay());
-        assertNotNull(nqnCommands().get(0).getMoveEndpoints(), "the agent moves paths without the key at the host connect");
-        assertFalse(nqnCommands().get(0).getMoveEndpoints().isEmpty());
+        assertTrue(nqnCommands().get(0).isMovePaths(), "the agent moves paths without the key at the host connect");
         assertFalse(nqnCommands().get(0).isMoveTwoWay());
     }
 
@@ -438,7 +437,7 @@ class LightbitsHostListenerTest {
         };
         listener.hostConnect(HOST, POOL);
         assertEquals(2, nqnCommands().size(), "asked once more after the keys were registered");
-        assertNotNull(nqnCommands().get(1).getMoveEndpoints());
+        assertTrue(nqnCommands().get(1).isMovePaths());
         assertTrue(nqnCommands().get(1).isMoveTwoWay());
         assertFalse(nqnCommands().get(1).isRotateKeys());
 
@@ -539,7 +538,7 @@ class LightbitsHostListenerTest {
         listener.hostConnect(HOST, POOL);
         assertTrue(nqnCommands().get(0).isRotateKeys());
         assertTrue(nqnCommands().get(0).isTwoWay(), "a rotation also asks for the controller key");
-        assertNull(nqnCommands().get(0).getMoveEndpoints(), "a rotation moves no path: it drops them");
+        assertFalse(nqnCommands().get(0).isMovePaths(), "a rotation moves no path: it drops them");
         assertEquals("1", detail(LightbitsTrustedHosts.generationDetailKey(POOL)));
 
         sent.clear();

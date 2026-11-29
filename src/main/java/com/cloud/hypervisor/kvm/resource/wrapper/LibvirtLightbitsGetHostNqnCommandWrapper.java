@@ -80,9 +80,9 @@ public class LibvirtLightbitsGetHostNqnCommandWrapper
                         answer.withRotation(false, e.getMessage());
                     }
                 }
-                if (!command.isRotateKeys() && command.getMoveEndpoints() != null && !command.getMoveEndpoints().isEmpty()) {
+                if (!command.isRotateKeys() && command.isMovePaths()) {
                     try {
-                        movePaths(command.getMoveEndpoints(), command.getKeyScope(), command.isMoveTwoWay());
+                        movePaths(command.getKeyScope(), command.isMoveTwoWay());
                     } catch (RuntimeException e) {
                         // the count below reports the paths that are left; the next connect tries again
                         LOG.warn("Lightbits: could not move this host's paths onto its current in-band authentication key(s): {}",
@@ -194,8 +194,8 @@ public class LibvirtLightbitsGetHostNqnCommandWrapper
     }
 
     /** Move this host's paths of the cluster that lack its current keys (see LightbitsStorageAdaptor#movePathsInPlace). */
-    protected void movePaths(java.util.List<String> endpoints, String scope, boolean twoWay) {
-        com.cloud.hypervisor.kvm.storage.LightbitsStorageAdaptor.movePathsInPlace(endpoints, scope, twoWay);
+    protected void movePaths(String scope, boolean twoWay) {
+        com.cloud.hypervisor.kvm.storage.LightbitsStorageAdaptor.movePathsInPlace(scope, twoWay);
     }
 
     /** Rotate this host's keys for one cluster (null: the host-wide keys). */

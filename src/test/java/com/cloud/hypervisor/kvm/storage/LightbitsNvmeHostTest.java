@@ -661,21 +661,10 @@ class LightbitsNvmeHostTest {
     void aHostConnectMovesExistingPathsButMakesNoNewOne() {
         sys.controller("nvme1", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
         keys("nvme1", "none", "none");
-        assertEquals(1, host.movePathsInPlace(List.of("10.0.0.1:8009"), 1000, endpoint -> List.of(target("10.0.0.1"), target("10.0.0.2"))));
+        assertEquals(1, host.movePathsInPlace(List.of(target("10.0.0.1"), target("10.0.0.2")), 1000));
         assertEquals(1, sys.fabrics.size(), "only the port the host had a path to");
         assertTrue(sys.fabrics.get(0).contains("traddr=10.0.0.1,") && sys.fabrics.get(0).endsWith(",duplicate_connect"));
         assertEquals(List.of("nvme disconnect -d nvme1"), disconnects());
-    }
-
-    @Test
-    void aHostConnectWhoseDiscoveryFailsMovesNothing() {
-        sys.controller("nvme1", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
-        keys("nvme1", "none", "none");
-        assertEquals(0, host.movePathsInPlace(List.of("10.0.0.1:8009"), 1000, endpoint -> {
-            throw new CloudRuntimeException("'nvme discover' failed");
-        }));
-        assertTrue(sys.fabrics.isEmpty());
-        assertTrue(disconnects().isEmpty());
     }
 
     @Test

@@ -258,10 +258,13 @@ public class LightbitsHostListener implements HypervisorHostListener {
                 ? otherPoolGenerations(hostId, poolId, null, true) : otherGenerations;
         // a rotation also asks for the controller key: the new keys go to every pool of the host,
         // two-way ones included
-        Answer answer = agentMgr.easySend(hostId, new LightbitsGetHostNqnCommand(wantIps ? cfg.discoveryEndpoints() : null, wantAuth,
+        LightbitsGetHostNqnCommand nqnCommand = new LightbitsGetHostNqnCommand(wantIps ? cfg.discoveryEndpoints() : null, wantAuth,
                 wantAuth && (cfg.isInbandAuthTwoWay() || rotate)).withRotateKeys(rotate)
-                .withKeyScope(wantAuth ? scope : null)
-                .withMovePaths(wantAuth && !rotate ? cfg.discoveryEndpoints() : null, cfg.isInbandAuthTwoWay()));
+                .withKeyScope(wantAuth ? scope : null);
+        if (wantAuth && !rotate) {
+            nqnCommand.withMovePaths(cfg.isInbandAuthTwoWay());
+        }
+        Answer answer = agentMgr.easySend(hostId, nqnCommand);
         boolean rotated = false;
         if (rotate && answer instanceof LightbitsGetHostNqnAnswer && answer.getResult()) {
             rotated = recordRotation(hostId, poolId, cfg.getInbandKeyGeneration(), (LightbitsGetHostNqnAnswer) answer);
@@ -304,7 +307,7 @@ public class LightbitsHostListener implements HypervisorHostListener {
                         // Now that the keys are registered, ask once more, so the move and the readiness
                         // count need no second reconnect.
                         Answer again = agentMgr.easySend(hostId, new LightbitsGetHostNqnCommand(null, true, cfg.isInbandAuthTwoWay())
-                                .withKeyScope(scope).withMovePaths(cfg.discoveryEndpoints(), cfg.isInbandAuthTwoWay()));
+                                .withKeyScope(scope).withMovePaths(cfg.isInbandAuthTwoWay()));
                         if (again instanceof LightbitsGetHostNqnAnswer && again.getResult()
                                 && ((LightbitsGetHostNqnAnswer) again).getDhchapKey() != null
                                 && java.util.Objects.equals(((LightbitsGetHostNqnAnswer) again).getKeyScope(), report.getKeyScope())) {

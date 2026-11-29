@@ -345,14 +345,16 @@ public class LightbitsStorageAdaptor implements StorageAdaptor {
     /**
      * At a host connect: move this host's paths of the cluster ({@code scope}, its subsystem NQN; null:
      * every Lightbits path, host-wide keys) that do not hold the current key, or for {@code twoWay} the
-     * current controller key, onto new paths with them (LightbitsNvmeHost#movePathsInPlace). Nothing
-     * is read from the cluster when every path holds them. No path to a new port is made.
+     * current controller key, onto new paths with them (LightbitsNvmeHost#movePathsInPlace). The ports
+     * are those of the host's own paths, not a discovery read: the cluster's discovery service lists
+     * its subsystem only to a host that has access to a volume, and a host can hold paths without
+     * that. Nothing is done when every path holds the keys, and no path to a new port is made.
      */
-    public static void movePathsInPlace(List<String> endpoints, String scope, boolean twoWay) {
-        movePathsInPlace(new LightbitsNvmeHost(), new LightbitsHostKey().forScope(scope), endpoints, scope, twoWay);
+    public static void movePathsInPlace(String scope, boolean twoWay) {
+        movePathsInPlace(new LightbitsNvmeHost(), new LightbitsHostKey().forScope(scope), scope, twoWay);
     }
 
-    static void movePathsInPlace(LightbitsNvmeHost nvme, LightbitsHostKey keys, List<String> endpoints, String scope, boolean twoWay) {
+    static void movePathsInPlace(LightbitsNvmeHost nvme, LightbitsHostKey keys, String scope, boolean twoWay) {
         String s = scope == null || scope.isBlank() ? null : scope.trim();
         synchronized (CONNECT_LOCK) {
             String key = keys.ensure();
@@ -361,18 +363,20 @@ public class LightbitsStorageAdaptor implements StorageAdaptor {
             if (stale == 0) {
                 return;
             }
-            List<String> normalized = new ArrayList<>();
-            for (String e : endpoints) {
-                normalized.add(e.lastIndexOf(':') > 0 ? e : e + ":" + LightbitsNvmeHost.DEFAULT_DISCOVERY_PORT);
-            }
-            nvme.movePathsInPlace(normalized, LOOKUP_CONNECT_TIMEOUT_MILLIS, endpoint -> {
-                List<LightbitsHostKey.Port> ports = nvme.discover(endpoint, DISCOVER_TIMEOUT_MILLIS);
-                if (s != null) {
-                    ports = ports.stream().filter(p -> s.equals(p.subsystemNqn == null ? null : p.subsystemNqn.trim()))
-                            .collect(java.util.stream.Collectors.toList());
+            List<LightbitsHostKey.Port> ports = new ArrayList<>();
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (LightbitsNvmeHost.Path p : nvme.paths()) {
+                String nqn = p.subsysNqn == null ? null : p.subsysNqn.trim();
+                if (nqn == null || (s != null && !s.equals(nqn))) {
+                    continue;
                 }
-                return keys.targets(null, ports, twoWay);
-            });
+                String address = LightbitsNvmeHost.addressPart(p.address, "traddr");
+                String service = LightbitsNvmeHost.addressPart(p.address, "trsvcid");
+                if (!address.isEmpty() && !service.isEmpty() && seen.add(nqn + " " + address + ":" + service)) {
+                    ports.add(new LightbitsHostKey.Port(nqn, address, service));
+                }
+            }
+            nvme.movePathsInPlace(keys.targets(null, ports, twoWay), LOOKUP_CONNECT_TIMEOUT_MILLIS);
         }
     }
 

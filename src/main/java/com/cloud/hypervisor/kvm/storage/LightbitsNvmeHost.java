@@ -368,46 +368,27 @@ class LightbitsNvmeHost {
     }
 
     /**
-     * Move the host's existing paths to the ports {@code targetsFor} returns (from the first endpoint
-     * whose discovery answers) onto new paths with the targets' keys, as a connect does, without
-     * making a path to a port the host has none to: a host connect uses it, and a host without
-     * volumes of the cluster stays unconnected. Returns the number of ports moved.
+     * Move the host's existing paths to the ports of {@code targets} onto new paths with the
+     * targets' keys, as a connect does, without making a path to a port the host has none to: a
+     * host connect uses it. All ports share one time budget. Returns the number of ports moved.
      */
-    int movePathsInPlace(List<String> endpoints, long endpointTimeoutMillis,
-                         java.util.function.Function<String, List<Target>> targetsFor) {
-        List<String> failures = new ArrayList<>();
-        for (String endpoint : endpoints) {
-            List<Target> targets;
-            try {
-                targets = targetsFor.apply(endpoint);
-            } catch (RuntimeException e) {
-                failures.add(endpoint + " (" + e.getMessage() + ")");
+    int movePathsInPlace(List<Target> targets, long timeoutMillis) {
+        java.util.Map<String, List<Path>> present = pathsByPort();
+        long deadline = sys.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        int moved = 0;
+        for (Target t : targets) {
+            List<Path> existing = present.get(t.port());
+            if (existing == null) {
                 continue;
             }
-            if (targets.isEmpty()) {
-                failures.add(endpoint + " (its discovery log page lists no data port)");
-                continue;
+            List<Path> stale = withoutKeysOf(existing, t);
+            if (!stale.isEmpty()) {
+                movePort(t, stale, stale.size() < existing.size(),
+                        java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - sys.nanoTime()));
+                moved++;
             }
-            java.util.Map<String, List<Path>> present = pathsByPort();
-            long deadline = sys.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(endpointTimeoutMillis);
-            int moved = 0;
-            for (Target t : targets) {
-                List<Path> existing = present.get(t.port());
-                if (existing == null) {
-                    continue;
-                }
-                List<Path> stale = withoutKeysOf(existing, t);
-                if (!stale.isEmpty()) {
-                    movePort(t, stale, stale.size() < existing.size(),
-                            java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - sys.nanoTime()));
-                    moved++;
-                }
-            }
-            return moved;
         }
-        LOG.warn("Lightbits: could not move this host's paths onto its current in-band authentication key(s): no discovery"
-                + " endpoint answered: {}", failures);
-        return 0;
+        return moved;
     }
 
     /**
