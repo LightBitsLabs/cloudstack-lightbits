@@ -373,7 +373,7 @@ public class LightbitsStorageAdaptor implements StorageAdaptor {
             java.util.Set<String> seen = new java.util.HashSet<>();
             for (LightbitsNvmeHost.Path p : nvme.paths()) {
                 String nqn = p.subsysNqn == null ? null : p.subsysNqn.trim();
-                if (nqn == null || (s != null && !s.equals(nqn))) {
+                if (nqn == null || !s.equals(nqn)) {
                     continue;
                 }
                 String address = LightbitsNvmeHost.addressPart(p.address, "traddr");
