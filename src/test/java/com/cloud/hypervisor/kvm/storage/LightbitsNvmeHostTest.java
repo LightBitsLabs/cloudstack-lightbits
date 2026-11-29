@@ -120,7 +120,12 @@ class LightbitsNvmeHostTest {
         }
         @Override public String read(String path) { return unreadable.contains(path) ? null : files.get(path); }
         @Override public String canonical(String path) { return links.get(path); }
-        @Override public void sleep(long millis) { slept++; }
+        Runnable onSleep = () -> { };
+        @Override public void sleep(long millis) {
+            slept++;
+            nanos += java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(millis);
+            onSleep.run();
+        }
 
         @Override
         public List<String> listOrNull(String dir) {
@@ -733,6 +738,37 @@ class LightbitsNvmeHostTest {
         assertEquals(1, sys.fabrics.size());
         assertTrue(disconnects().isEmpty(), "the old path is kept for the next connect");
         assertTrue(sys.exists("/sys/class/nvme/nvme2"));
+    }
+
+    private void keyedReplacement(String ctrl, String address) {
+        sys.controller(ctrl, address, "live");
+        sys.files.put("/sys/class/nvme/" + ctrl + "/dhchap_secret", "DHHC-1:00:host:");
+        sys.files.put("/sys/class/nvme/" + ctrl + "/dhchap_ctrl_secret", "DHHC-1:00:ctrl:");
+    }
+
+    @Test
+    void theOldPathGoesOnlyOnceTheNewOneCarriesItsNamespaces() {
+        String addr = "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9";
+        sys.controller("nvme1", addr, "live");
+        keys("nvme1", "none", "none");
+        sys.files.put("/sys/class/nvme/nvme1/nvme3c1n2/dev", "259:1");      // the volume a VM uses, only via this port
+        sys.onConnect = () -> keyedReplacement("nvme6", addr);              // the controller is there, its scan is not
+        sys.onSleep = () -> sys.files.put("/sys/class/nvme/nvme6/nvme3c6n2/dev", "259:2");
+        assertTrue(host.connectDirect(List.of("10.0.0.1:8009"), 1000, endpoint -> List.of(target("10.0.0.1"))));
+        assertTrue(sys.slept > 0, "waited for the new path's namespace scan");
+        assertEquals(List.of("nvme disconnect -d nvme1"), disconnects());
+    }
+
+    @Test
+    void theOldPathIsKeptWhenTheNewOneHasNotItsNamespacesInTime() {
+        String addr = "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9";
+        sys.controller("nvme1", addr, "live");
+        keys("nvme1", "none", "none");
+        sys.files.put("/sys/class/nvme/nvme1/nvme3c1n2/dev", "259:1");
+        sys.onConnect = () -> keyedReplacement("nvme6", addr);              // its scan never finishes
+        assertEquals(1, host.movePathsInPlace(List.of(target("10.0.0.1")), 1000));
+        assertTrue(disconnects().isEmpty(), "the namespace would lose its only path");
+        assertTrue(sys.nanos <= java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(1200), "the wait stays within the connect's time");
     }
 
     @Test

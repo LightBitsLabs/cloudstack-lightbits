@@ -433,8 +433,10 @@ At each connect of a pool with in-band authentication, and at each host connect,
 checks the host's paths to the pool's cluster (a host connect checks the paths the host already
 has, and makes no new one). A path that does not hold the host's current key (and, for two-way,
 its current controller key) is replaced without a pause in I/O: the agent first makes a second
-path to the same port with the keys, then disconnects the old one; the kernel's NVMe
-multipath keeps the volumes on the other paths meanwhile. If the new path cannot be made (for
+path to the same port with the keys, waits until the new path carries every volume the old
+one does, then disconnects the old one; the kernel's NVMe multipath keeps the volumes on the
+other paths meanwhile. An old path the agent could not drop within the connect's time is
+kept, and the next connect drops it. If the new path cannot be made (for
 example, enforcement is on and the cluster does not have the new key yet), the old path is
 kept and the next connect tries again; the agent log says so. A path on a kernel without
 in-band authentication support cannot be checked and is left as it is.

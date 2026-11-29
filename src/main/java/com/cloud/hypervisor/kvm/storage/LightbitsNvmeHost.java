@@ -58,6 +58,8 @@ class LightbitsNvmeHost {
     private static final Pattern SUBSYS_NQN = Pattern.compile("nqn\\.2016-01\\.com\\.lightbitslabs:[A-Za-z0-9:._-]{1,200}");
     private static final Pattern NAMESPACE_ENTRY = Pattern.compile("nvme[0-9]+(c[0-9]+)?n[0-9]+");
     private static final Pattern CONTROLLER_ENTRY = Pattern.compile("nvme[0-9]+");
+    /** A namespace path below a controller with native multipath: nvme<subsystem>c<controller>n<namespace id>. */
+    private static final Pattern NAMESPACE_PATH = Pattern.compile("nvme[0-9]+c[0-9]+n([0-9]+)");
     private static final String SUBSYSTEMS = "/sys/class/nvme-subsystem";
     private static final AtomicInteger ROTATION = new AtomicInteger();
     /** Two-way: paths rejected for lacking the controller key that could not be disconnected (agent-wide). */
@@ -496,6 +498,12 @@ class LightbitsNvmeHost {
             }
         }
         for (Path p : stale) {
+            if (!replacementHasNamespacesOf(t, stale, p, deadline)) {
+                LOG.warn("Lightbits: made a path to {} with this host's current in-band authentication key(s); the old path {}"
+                        + " is kept for now (the new path has not attached all its namespaces in the connect's time), the next"
+                        + " connect disconnects it", t, p.controller);
+                continue;
+            }
             long left = millisLeft(deadline);
             if (left <= 0) {
                 LOG.warn("Lightbits: made a path to {} with this host's current in-band authentication key(s); the old path {}"
@@ -512,6 +520,47 @@ class LightbitsNvmeHost {
                         + " (nvme disconnect -d {})", t, p.controller, r.exit, r.output, p.controller);
             }
         }
+    }
+
+    /**
+     * Wait, within {@code deadline}, until the port's live paths with the keys carry every
+     * namespace the old path {@code old} carries. A new controller is made before the kernel has
+     * scanned its namespaces; disconnecting the old path first could leave a namespace with no path
+     * for a moment, and the kernel then removes the device a VM uses.
+     */
+    private boolean replacementHasNamespacesOf(Target t, List<Path> stale, Path old, long deadline) {
+        java.util.Set<String> needed = namespaceIds(old.controller);
+        java.util.Set<String> staleNames = new java.util.HashSet<>();
+        for (Path s : stale) {
+            staleNames.add(s.controller);
+        }
+        while (true) {
+            java.util.Set<String> covered = new java.util.HashSet<>();
+            for (Path p : pathsByPort().getOrDefault(t.port(), List.of())) {
+                if (!staleNames.contains(p.controller) && p.live()) {
+                    covered.addAll(namespaceIds(p.controller));
+                }
+            }
+            if (covered.containsAll(needed)) {
+                return true;
+            }
+            if (millisLeft(deadline) <= 0) {
+                return false;
+            }
+            sys.sleep(Math.min(200, Math.max(1, millisLeft(deadline))));
+        }
+    }
+
+    /** The namespace ids a controller has a path to (its nvme<s>c<c>n<id> entries). */
+    private java.util.Set<String> namespaceIds(String controller) {
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        for (String e : sys.list("/sys/class/nvme/" + controller)) {
+            java.util.regex.Matcher m = NAMESPACE_PATH.matcher(e);
+            if (m.matches()) {
+                ids.add(m.group(1));
+            }
+        }
+        return ids;
     }
 
     /** One field ({@code traddr}, {@code trsvcid}) of a controller's sysfs address, or "" if absent. */
