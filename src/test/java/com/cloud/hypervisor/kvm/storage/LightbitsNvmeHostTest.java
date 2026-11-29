@@ -583,9 +583,11 @@ class LightbitsNvmeHostTest {
         keys("nvme1", "none", "none");                                   // one-way path made before two-way
         sys.controller("nvme2", "traddr=10.0.0.2,trsvcid=4420,src_addr=10.0.0.9", "live");
         keys("nvme2", "DHHC-1:00:host:", "DHHC-1:00:old-ctrl:");          // a controller key replaced since
-        List<String> order = new ArrayList<>();
-        sys.onConnect = () -> order.add("connect");
+        List<Integer> disconnectsBeforeEachConnect = new ArrayList<>();
+        sys.onConnect = () -> disconnectsBeforeEachConnect.add(disconnects().size());
         assertTrue(host.connectDirect(List.of("10.0.0.1:8009"), 1000, endpoint -> List.of(target("10.0.0.1"), target("10.0.0.2"))));
+        assertEquals(List.of(0, 1), disconnectsBeforeEachConnect,
+                "each port's new path is made before its old one is disconnected");
         assertEquals(2, sys.fabrics.size());
         assertTrue(sys.fabrics.stream().allMatch(o -> o.endsWith(",duplicate_connect")), "a second controller next to the old one");
         assertTrue(sys.fabrics.get(0).contains("traddr=10.0.0.1,") && sys.fabrics.get(1).contains("traddr=10.0.0.2,"));
