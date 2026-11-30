@@ -4,7 +4,7 @@ Apache CloudStack primary storage plugin for [Lightbits](https://www.lightbitsla
 
 > **Status: release candidate (`1.0.0-rc.1`).** The current general-availability release is
 > `0.1.0`. Built and unit-tested for CloudStack 4.22.1.0 and 4.23.0.0 (KVM); lab-validated on
-> CloudStack 4.23.0.0 with Lightbits 3.22.1.
+> CloudStack 4.23.0.0 with Lightbits 3.21.1 and 3.22.1.
 > The Lightbits cluster's TLS certificate is verified by fingerprint pinning (see
 > [INSTALL.md](INSTALL.md#tls-verifying-the-cluster-certificate)).
 
