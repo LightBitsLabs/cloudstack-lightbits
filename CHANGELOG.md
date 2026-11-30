@@ -3,7 +3,18 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.0] - 2026-11-30
+
+The general-availability line started by 0.1.0, now numbered 1.0.0. Adds the changes below.
+Built and unit-tested for CloudStack 4.22.1.0 and 4.23.0.0 (KVM); lab-validated on CloudStack
+4.23.0.0 with Lightbits 3.22.1. CloudStack 4.22.1.0 is covered by the build and unit tests
+only. Upgrading from 0.1.0: install the 1.0.0 jar on the management servers and every KVM
+host; no setting changes. Two behaviour changes to know about: a VM start now removes other
+hosts' NQNs from its volumes' ACLs, including any added by hand on the cluster (see Changed);
+and turning in-band authentication or two-way on now follows the shorter steps in INSTALL.md
+(turn it on, reconnect each host, check readiness), without a maintenance cycle per host, on
+hosts with native NVMe multipath (`nvme_core.multipath=Y`, the EL default); a host without it is
+still moved in maintenance.
 
 ### Changed
 - Turning in-band authentication or two-way on no longer needs a maintenance cycle per host.
