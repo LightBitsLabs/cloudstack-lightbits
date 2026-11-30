@@ -12,7 +12,9 @@ only. Upgrading from 0.1.0: install the 1.0.0 jar on the management servers and 
 host; no setting changes. Two behaviour changes to know about: a VM start now removes other
 hosts' NQNs from its volumes' ACLs, including any added by hand on the cluster (see Changed);
 and turning in-band authentication or two-way on now follows the shorter steps in INSTALL.md
-(turn it on, reconnect each host, check readiness), without a maintenance cycle per host.
+(turn it on, reconnect each host, check readiness), without a maintenance cycle per host, on
+hosts with native NVMe multipath (`nvme_core.multipath=Y`, the EL default); a host without it is
+still moved in maintenance.
 
 ### Changed
 - Turning in-band authentication or two-way on no longer needs a maintenance cycle per host.
