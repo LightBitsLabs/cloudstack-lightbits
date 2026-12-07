@@ -87,7 +87,8 @@ Read INSTALL.md ("In-band authentication") before turning on enforcement on the 
   not be made, `Connection timed out`), the pool reports the host not ready, and after
   enforcement is on these idle paths stay `connecting` at their next reconnect. No volume is
   affected. Put the host in maintenance and reconnect it (INSTALL.md, "In-band
-  authentication"); hosts with a volume of the pool attached are moved in place as usual.
+  authentication"); hosts with a volume of the pool attached are moved in place as usual
+  (with native NVMe multipath; without it a host is moved in maintenance in any case).
 
 ## Known issues
 
