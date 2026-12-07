@@ -9,8 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In-band authentication on a cluster in explicit-allow mode: a host with no volume of the pool
   attached cannot open a new path (the cluster's ports are closed to it), so paths it still has
   from before the option was on are not moved in place and the pool reports it not ready until
-  the host is put in maintenance and reconnected. Hosts that carry VMs are moved in place as
-  usual. See docs/known-limitations-and-issues.md.
+  the host is put in maintenance and reconnected. Hosts with a volume of the pool attached are
+  moved in place as usual. See docs/known-limitations-and-issues.md.
 
 ## [1.0.0] - 2026-12-07
 
