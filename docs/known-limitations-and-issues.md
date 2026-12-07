@@ -79,6 +79,15 @@ Read INSTALL.md ("In-band authentication") before turning on enforcement on the 
 - **Two-way for all pools of a cluster, or none.** A one-way pool of the same cluster connects
   new paths with the host key only, and its paths also carry the two-way pool's volumes; the
   host is reported not ready for the two-way pool until that pool's next connect moves them.
+- **Explicit-allow clusters: a host without volumes is not moved in place.** A cluster
+  installed in explicit-allow mode opens its NVMe/TCP ports only to the addresses in a
+  volume's IP ACL, so a host that has no volume of the pool attached cannot open a new path.
+  If such a host still has paths made before the option was on (for example after its last
+  VM migrated away), the agent cannot replace them in place (its log says the new path could
+  not be made, `Connection timed out`), the pool reports the host not ready, and after
+  enforcement is on these idle paths stay `connecting` at their next reconnect. No volume is
+  affected. Put the host in maintenance and reconnect it (INSTALL.md, "In-band
+  authentication"); hosts that carry VMs are moved in place as usual.
 
 ## Known issues
 

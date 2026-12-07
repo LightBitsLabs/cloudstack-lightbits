@@ -3,6 +3,15 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Known limitations
+- In-band authentication on a cluster in explicit-allow mode: a host with no volume of the pool
+  attached cannot open a new path (the cluster's ports are closed to it), so paths it still has
+  from before the option was on are not moved in place and the pool reports it not ready until
+  the host is put in maintenance and reconnected. Hosts that carry VMs are moved in place as
+  usual. See docs/known-limitations-and-issues.md.
+
 ## [1.0.0] - 2026-12-07
 
 The general-availability line started by 0.1.0, now numbered 1.0.0. Adds the changes below.
