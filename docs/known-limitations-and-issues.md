@@ -43,7 +43,8 @@ what was known at each release.
   move of a running VM's disk into a Lightbits pool can leave a volume on the cluster and a
   CloudStack volume record in the `Migrating` state. To move data, copy it inside the guest
   to a new volume on the target pool. Live migration of a VM between hosts, with its volumes
-  staying on their Lightbits pool, is supported.
+  staying on their Lightbits pool, is supported. Volume migration to and from Lightbits pools
+  is considered as a future capability.
 - **Volume statistics pause for a minute after a failed read.** If the Lightbits API does not
   answer, the plugin stops reading that pool's statistics for 60 seconds and reports the last
   figures; a volume with no earlier figure reports an error for that round. Running VMs and

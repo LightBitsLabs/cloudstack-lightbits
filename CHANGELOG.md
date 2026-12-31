@@ -32,7 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Known limitations
 - Volume migration into a Lightbits pool, out of one, or between two Lightbits pools is not
-  supported. See docs/known-limitations-and-issues.md.
+  supported; it is considered as a future capability. See docs/known-limitations-and-issues.md.
 - Every KVM host needs its own host NQN: with in-band authentication, hosts that share one
   replace each other's key. See docs/known-limitations-and-issues.md.
 - In-band authentication on a cluster in explicit-allow mode: a host with no volume of the pool
