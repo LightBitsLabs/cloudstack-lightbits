@@ -5,7 +5,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- Template deploy: the plugin now waits for the removal of the placeholder volume before it
+  requests the clone under the same name; the cluster refuses a create that reuses the name of
+  a volume still being deleted.
+- A root disk cloned from a template larger than the requested size is now recorded in
+  CloudStack at the size it really has. It showed the smaller requested size, and a later
+  resize to a size in between was refused as a shrink.
+- Removing a pool: a snapshot the cluster refuses to delete because it still has a clone no
+  longer stops the clean-up of the pool's remaining volumes and snapshots on the cluster.
+- A volume grant whose write to the cluster fails after it may have been applied now takes the
+  host out of the access list again when the host is being removed from CloudStack.
+- A trusted host that could not be deleted after a host connect that overlapped the host's
+  removal is kept as a pending revocation and retried, instead of only being logged.
+- An operation that is cancelled while it waits for a volume to settle stops at once.
+- Pool URL options are percent-decoded once, in one place: a value such as
+  `qosPolicy=gold%2Dssd` was compared undecoded and not found.
+- KVM agent: output of `nvme show-hostnqn` that is not an NQN is no longer written to
+  `/etc/nvme/hostnqn`.
+- KVM agent: while a path is moved onto new keys, an old path whose namespaces cannot be
+  listed is kept, not disconnected.
+- KVM agent: a pool registered again with corrected discovery endpoints is connected at the
+  next lookup, without waiting out the retry time of the earlier failure.
+- KVM agent: a blank key scope in a key rotation is treated as host-wide, so the check for
+  paths in use covers every path.
+
 ### Known limitations
+- Volume migration into a Lightbits pool, out of one, or between two Lightbits pools is not
+  supported. See docs/known-limitations-and-issues.md.
+- Every KVM host needs its own host NQN: with in-band authentication, hosts that share one
+  replace each other's key. See docs/known-limitations-and-issues.md.
 - In-band authentication on a cluster in explicit-allow mode: a host with no volume of the pool
   attached cannot open a new path (the cluster's ports are closed to it), so paths it still has
   from before the option was on are not moved in place and the pool reports it not ready until
