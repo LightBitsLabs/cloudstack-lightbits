@@ -174,7 +174,11 @@ public final class LightbitsHostGate {
             } catch (RuntimeException e) {
                 // the write may have been applied before it failed: a host marked meanwhile is taken out again
                 if (removing.isRemoving(hostId)) {
-                    aclUndo.run();
+                    try {
+                        aclUndo.run();
+                    } catch (RuntimeException undo) {
+                        e.addSuppressed(undo);   // the write's failure stays the one reported
+                    }
                 }
                 throw e;
             }
