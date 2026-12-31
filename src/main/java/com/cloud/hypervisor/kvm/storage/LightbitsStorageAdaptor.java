@@ -133,7 +133,14 @@ public class LightbitsStorageAdaptor implements StorageAdaptor {
             }
         }
         LightbitsStoragePool pool = new LightbitsStoragePool(uuid, host, port, getStoragePoolType(), this, details);
-        POOLS.put(uuid, pool);
+        KVMStoragePool previous = POOLS.put(uuid, pool);
+        if (previous != null && !java.util.Objects.equals(previous.getDetails(), pool.getDetails())) {
+            // the pool's details changed (for example corrected discovery endpoints): a failure and
+            // retry time recorded for the old ones must not hold back a lookup with the new ones
+            synchronized (CONNECT_LOCK) {
+                lookupConnects.remove(uuid);
+            }
+        }
         warnOnVersionMismatch(details == null ? null : details.get(DETAIL_PLUGIN_VERSION),
                 org.apache.cloudstack.storage.datastore.util.LightbitsVersion.version());
         LOG.info("Lightbits createStoragePool: registered pool {} host {} port {} (POOLS now has {})",
@@ -387,7 +394,9 @@ public class LightbitsStorageAdaptor implements StorageAdaptor {
     }
 
     public static void rotateInbandKeys(String scope) {
-        rotateInbandKeys(new LightbitsNvmeHost(), new LightbitsHostKey().forScope(scope), scope);
+        // a blank scope means host-wide, as in forScope: pass null so the in-use checks look at every path
+        String s = scope == null || scope.isBlank() ? null : scope.trim();
+        rotateInbandKeys(new LightbitsNvmeHost(), new LightbitsHostKey().forScope(s), s);
     }
 
     static void rotateInbandKeys(LightbitsNvmeHost nvme, LightbitsHostKey hostKey) {

@@ -505,16 +505,40 @@ public class LightbitsPrimaryDataStoreLifeCycle implements PrimaryDataStoreLifeC
             // Only names that are exactly this pool's (prefix cs-<environment>-p<poolId>- plus a
             // CloudStack uuid): a prefix match would also take the objects of an environment
             // named "<environment>-p<poolId>" sharing the project.
+            // A snapshot that still has a clone is refused by the cluster: it is kept for a second try
+            // once the volumes are gone, and neither a refused snapshot nor a failed volume stops the sweep.
+            java.util.List<org.apache.cloudstack.storage.datastore.client.model.Snapshot> refused = new java.util.ArrayList<>();
             for (org.apache.cloudstack.storage.datastore.client.model.Snapshot s : client.listSnapshots()) {
                 if (LightbitsUtil.isPoolObject(cfg.getEnvironment(), store.getId(), s.getName())) {
-                    client.deleteSnapshot(s.getUuid());
-                    LOG.info("Lightbits pool {} delete: swept snapshot {}", store.getId(), s.getName());
+                    try {
+                        client.deleteSnapshot(s.getUuid());
+                        LOG.info("Lightbits pool {} delete: swept snapshot {}", store.getId(), s.getName());
+                    } catch (RuntimeException e) {
+                        refused.add(s);
+                    }
                 }
             }
             for (org.apache.cloudstack.storage.datastore.client.model.Volume v : client.listVolumes()) {
                 if (LightbitsUtil.isPoolObject(cfg.getEnvironment(), store.getId(), v.getName())) {
-                    client.deleteVolume(v.getUuid());
-                    LOG.info("Lightbits pool {} delete: swept volume {}", store.getId(), v.getName());
+                    try {
+                        client.deleteVolume(v.getUuid());
+                        if (!refused.isEmpty()) {
+                            client.waitForVolumeGone(v.getUuid());
+                        }
+                        LOG.info("Lightbits pool {} delete: swept volume {}", store.getId(), v.getName());
+                    } catch (RuntimeException e) {
+                        LOG.warn("Lightbits pool {} delete: could not remove volume {} ({}); remove it by hand",
+                                store.getId(), v.getName(), e.getMessage());
+                    }
+                }
+            }
+            for (org.apache.cloudstack.storage.datastore.client.model.Snapshot s : refused) {
+                try {
+                    client.deleteSnapshot(s.getUuid());
+                    LOG.info("Lightbits pool {} delete: swept snapshot {}", store.getId(), s.getName());
+                } catch (RuntimeException e) {
+                    LOG.warn("Lightbits pool {} delete: could not remove snapshot {} ({}); remove it by hand",
+                            store.getId(), s.getName(), e.getMessage());
                 }
             }
         } catch (Exception e) {

@@ -578,8 +578,13 @@ public class LightbitsHostListener implements HypervisorHostListener {
                             + " may have created", hostId, poolId);
                 } catch (RuntimeException e2) {
                     LOG.warn("Lightbits: host {} is being removed and its registration for pool {} failed; could not check for"
-                            + " a trusted host it may have created ({}): delete it by hand (lbcli delete trusted-host)", hostId,
+                            + " a trusted host it may have created ({}): kept as a pending revocation and retried", hostId,
                             poolId, e2.getMessage());
+                    // The removal may already have finished and dropped its own pending record: without one
+                    // here nothing would try the trusted host again.
+                    if (nqn != null && !nqn.isBlank()) {
+                        org.apache.cloudstack.storage.datastore.util.LightbitsRevocations.record(storagePoolDetailsDao, poolId, nqn);
+                    }
                 }
             }
         }

@@ -721,6 +721,15 @@ class LightbitsNvmeHostTest {
     }
 
     @Test
+    void anOldPathWhoseNamespacesCannotBeListedIsKept() {
+        sys.controller("nvme1", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
+        keys("nvme1", "none", "none");
+        sys.unreadable.add("/sys/class/nvme/nvme1");
+        host.movePathsInPlace(List.of(target("10.0.0.1")), 1000);
+        assertTrue(disconnects().isEmpty(), "an unreadable namespace list is not an empty one: the old path stays");
+    }
+
+    @Test
     void theDisconnectsStayWithinTheConnectsTime() {
         sys.controller("nvme1", "traddr=10.0.0.1,trsvcid=4420,src_addr=10.0.0.9", "live");
         keys("nvme1", "none", "none");

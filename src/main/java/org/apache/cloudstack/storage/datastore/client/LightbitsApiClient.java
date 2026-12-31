@@ -1345,6 +1345,11 @@ public class LightbitsApiClient {
      * endpoint.
      */
     private static boolean roomForAnotherAttempt(long deadlineNanos) {
+        if (Thread.currentThread().isInterrupted()) {
+            // the caller was cancelled: every further wait or request would fail at once on the
+            // interrupt flag, so the loop would only spin until its deadline
+            return false;
+        }
         return deadlineNanos - System.nanoTime() >= MIN_POLL_TIMEOUT_MILLIS * 1_000_000L;
     }
 

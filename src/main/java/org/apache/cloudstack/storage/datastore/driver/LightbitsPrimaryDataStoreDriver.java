@@ -569,8 +569,14 @@ public class LightbitsPrimaryDataStoreDriver implements PrimaryDataStoreDriver {
         String srcName = LightbitsUtil.volumeName(srcCfg.getEnvironment(), srcPoolId, srcData.getUuid());
         String destName = LightbitsUtil.volumeName(cfg.getEnvironment(), destPoolId, destVol.getUuid());
         // Drop any empty placeholder createAsync may have pre-created under this name; the clone
-        // becomes the real backing volume.
-        client.getVolumeByName(destName).ifPresent(v -> client.deleteVolume(v.getUuid()));
+        // becomes the real backing volume. The removal is waited for: the cluster keeps the name
+        // until the volume is gone and refuses a create that reuses it.
+        client.getVolumeByNameIncludingDeleting(destName).ifPresent(v -> {
+            if (!v.isDeletedOrDeleting()) {
+                client.deleteVolume(v.getUuid());
+            }
+            client.waitForVolumeGone(v.getUuid());
+        });
 
         org.apache.cloudstack.storage.datastore.client.model.Snapshot snap;
         long srcSize;
@@ -594,10 +600,11 @@ public class LightbitsPrimaryDataStoreDriver implements PrimaryDataStoreDriver {
         // From here on the clone-source snapshot taken above is ours to remove if anything fails,
         // including the lookups before the clone request is sent.
         org.apache.cloudstack.storage.datastore.client.model.Volume created;
+        long size;
         try {
             // Clone at the larger of the requested volume size and the source image size; LightOS
             // requires an explicit size and rejects a clone smaller than its source.
-            long size = Math.max(destVol.getSize() != null ? destVol.getSize() : 0L, srcSize);
+            size = Math.max(destVol.getSize() != null ? destVol.getSize() : 0L, srcSize);
             // LightOS requires a clone's replicaCount to EQUAL its source's (and replicaCount is
             // immutable after create), so clones always inherit the source's replica factor. If
             // the offering asks for a different lightbitsReplicas, warn — don't fail the deploy.
@@ -630,6 +637,7 @@ public class LightbitsPrimaryDataStoreDriver implements PrimaryDataStoreDriver {
             throw e;
         }
         String path = created.getUuid();
+        boolean cloneIsLarger = destVol.getSize() == null || size > destVol.getSize();
 
         VolumeVO vo = volumeDao.findById(destVol.getId());
         if (vo != null) {
@@ -637,10 +645,18 @@ public class LightbitsPrimaryDataStoreDriver implements PrimaryDataStoreDriver {
             vo.setPoolId(store.getId());
             // See createAsync: RAW so the snapshot path's verifyFormat accepts this volume.
             vo.setFormat(ImageFormat.RAW);
+            if (cloneIsLarger) {
+                // the clone took its source's size: record what the disk really has, or CloudStack
+                // shows less and a later resize to a size in between is taken for a shrink
+                vo.setSize(size);
+            }
             volumeDao.update(vo.getId(), vo);
         }
         VolumeObjectTO to = (VolumeObjectTO) destVol.getTO();
         to.setPath(path);
+        if (cloneIsLarger) {
+            to.setSize(size);
+        }
         return to;
     }
 

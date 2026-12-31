@@ -541,10 +541,20 @@ class LightbitsNvmeHost {
             java.util.Set<String> covered = new java.util.HashSet<>();
             for (Path p : pathsByPort().getOrDefault(t.port(), List.of())) {
                 if (!staleNames.contains(p.controller) && p.live()) {
-                    covered.addAll(namespaceIds(p.controller));
+                    java.util.Set<String> ids = namespaceIds(p.controller);
+                    if (ids != null) {
+                        covered.addAll(ids);
+                    }
                 }
             }
-            if (covered.containsAll(namespaceIds(old.controller))) {
+            java.util.Set<String> needed = namespaceIds(old.controller);
+            if (needed == null) {
+                // The old path's namespaces could not be listed. If the controller is gone there is
+                // nothing left to protect; otherwise the list is unknown, which is not "none": keep waiting.
+                if (!sys.exists("/sys/class/nvme/" + old.controller)) {
+                    return true;
+                }
+            } else if (covered.containsAll(needed)) {
                 return true;
             }
             if (millisLeft(deadline) <= 0) {
@@ -554,10 +564,17 @@ class LightbitsNvmeHost {
         }
     }
 
-    /** The namespace ids a controller has a path to (its nvme<s>c<c>n<id> entries). */
+    /**
+     * The namespace ids a controller has a path to (its nvme<s>c<c>n<id> entries), or null when
+     * the controller's directory cannot be read.
+     */
     private java.util.Set<String> namespaceIds(String controller) {
+        List<String> entries = sys.listOrNull("/sys/class/nvme/" + controller);
+        if (entries == null) {
+            return null;
+        }
         java.util.Set<String> ids = new java.util.HashSet<>();
-        for (String e : sys.list("/sys/class/nvme/" + controller)) {
+        for (String e : entries) {
             java.util.regex.Matcher m = NAMESPACE_PATH.matcher(e);
             if (m.matches()) {
                 ids.add(m.group(1));
