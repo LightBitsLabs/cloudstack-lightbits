@@ -174,6 +174,20 @@ the database failing during a host removal), and none affects the data of volume
 - **Workaround:** keep the removed machine fenced and remove its access by hand (INSTALL.md,
   "Removing a host").
 
+### A removed host is still trusted or still in an access list after a removal that overlapped its own operations
+
+- **Symptom:** after a host is removed from CloudStack, the cluster still lists it as a trusted
+  host of the project, or one volume's host access list still names its NQN.
+- **When it can happen:** in two narrow cases. A host is removed while its very first connect
+  to the pool is still waiting for the agent's answer, so the removal does not yet know the
+  host's NQN. Or a volume attach for the host runs for more than ten minutes because the
+  Lightbits API keeps timing out, the removal goes ahead without it, and the attach then
+  cannot take its own entry out again.
+- **Impact:** the removed machine is still allowed to connect, to the volume concerned or, with
+  in-band authentication, with its key.
+- **Workaround:** after removing a host, check the cluster and remove what is left by hand
+  (INSTALL.md, "Removing a host"). Keep the removed machine fenced until then.
+
 ### A pool keeps an older key after an agent failure during key rotation
 
 - **Symptom:** after a key rotation, a path of a pool reconnects and is refused.
