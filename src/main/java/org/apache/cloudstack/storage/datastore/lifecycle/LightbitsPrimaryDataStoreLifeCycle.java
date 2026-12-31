@@ -496,8 +496,14 @@ public class LightbitsPrimaryDataStoreLifeCycle implements PrimaryDataStoreLifeC
 
             for (com.cloud.storage.VMTemplateStoragePoolVO ref : templatePoolDao.listByPoolId(store.getId())) {
                 if (ref.getInstallPath() != null && !ref.getInstallPath().isBlank()) {
-                    client.deleteVolume(ref.getInstallPath());
-                    LOG.info("Lightbits pool {} delete: removed cached template volume {}", store.getId(), ref.getInstallPath());
+                    try {
+                        client.deleteVolume(ref.getInstallPath());
+                        LOG.info("Lightbits pool {} delete: removed cached template volume {}", store.getId(), ref.getInstallPath());
+                    } catch (RuntimeException e) {
+                        // one template must not stop the rest of the clean-up; the sweep by name below tries it again
+                        LOG.warn("Lightbits pool {} delete: could not remove cached template volume {} ({})", store.getId(),
+                                ref.getInstallPath(), e.getMessage());
+                    }
                 }
                 templatePoolDao.remove(ref.getId());
             }

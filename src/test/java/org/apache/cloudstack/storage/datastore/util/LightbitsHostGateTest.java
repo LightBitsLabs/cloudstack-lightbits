@@ -298,6 +298,7 @@ class LightbitsHostGateTest {
         details.clear();                                          // then CloudStack deletes the details
         removed.countDown();
         registration.join(5000);
+        assertFalse(registration.isAlive(), "the registration must have finished, or its check was never exercised");
         assertTrue(trusted.isEmpty(), "the removed host does not stay trusted");
     }
 
