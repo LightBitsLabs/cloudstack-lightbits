@@ -820,7 +820,10 @@ class LightbitsApiClientTest {
 
     @Test
     void lookupForDeleteStillSeesAVolumeThatIsDeleting() {
-        wm.stubFor(get(urlPathEqualTo(VOLUMES)).willReturn(aResponse().withStatus(200).withBody("{\"volumes\":[" + volumeJson("Deleting") + "]}")));
+        // as the cluster answers: a volume that is being deleted is listed only when showAll is asked for
+        wm.stubFor(get(urlPathEqualTo(VOLUMES)).willReturn(aResponse().withStatus(200).withBody("{\"volumes\":[]}")));
+        wm.stubFor(get(urlPathEqualTo(VOLUMES)).withQueryParam("showAll", equalTo("true"))
+                .willReturn(aResponse().withStatus(200).withBody("{\"volumes\":[" + volumeJson("Deleting") + "]}")));
         assertTrue(client.getVolumeByName("cs-abc").isEmpty());
         Volume v = client.getVolumeByNameIncludingDeleting("cs-abc").orElseThrow();
         assertTrue(v.isDeletedOrDeleting());

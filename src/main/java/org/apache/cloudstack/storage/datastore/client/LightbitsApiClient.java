@@ -642,10 +642,12 @@ public class LightbitsApiClient {
     /**
      * Like {@link #getVolumeByName} but also returns a volume that is still {@code Deleting}:
      * a retried delete must wait for that removal instead of taking the volume for gone.
+     * The list leaves a {@code Deleting} volume out unless {@code showAll} is asked for.
      */
     public Optional<Volume> getVolumeByNameIncludingDeleting(String name) {
         Map<String, String> q = new HashMap<>();
         q.put("name", name);
+        q.put("showAll", "true");
         String resp = execute("GET", projectColl("volumes") + query(q), null);
         try {
             Volume deleting = null;
