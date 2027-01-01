@@ -73,7 +73,7 @@ public class Volume {
         public void setValues(List<String> values) { this.values = values; }
     }
 
-    /** Volume is gone or on its way out — list results must filter these (trial finding F3). */
+    /** Volume is gone or on its way out — list results must filter these. */
     public boolean isDeletedOrDeleting() {
         return "Deleted".equals(state) || "Deleting".equals(state);
     }
