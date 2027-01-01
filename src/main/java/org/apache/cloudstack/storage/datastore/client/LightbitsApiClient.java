@@ -61,12 +61,12 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 /**
- * Thin HTTPS/JSON client for the Lightbits DurosAPI v2 (pinned: LightOS 3.19.x).
+ * Thin HTTPS/JSON client for the Lightbits REST API v2.
  *
- * Design constraints from the validation trial (see internal repo, findings F1-F6):
- *  - projectName is mandatory on volume creation (F1)
- *  - mutations use project-scoped routes /api/v2/projects/{p}/... (F2)
- *  - list results include Deleted/Deleting volumes and must be filtered (F3)
+ * What the API asks of a client:
+ *  - projectName is mandatory on volume creation
+ *  - mutations use project-scoped routes /api/v2/projects/{p}/...
+ *  - list results can include Deleted/Deleting volumes and must be filtered
  *  - idempotency: create tolerates "already exists" (returns existing volume),
  *    delete tolerates "already gone" (returns false)
  *  - transient failures (5xx, timeouts) retry with backoff
@@ -334,7 +334,7 @@ public class LightbitsApiClient {
      * given pool is {@code effective / replicaCount} (each logical byte costs replicaCount
      * physical bytes).
      *
-     * NOTE: this is CLUSTER-wide capacity — LightOS exposes no per-project space quota on
+     * NOTE: this is CLUSTER-wide capacity — Lightbits exposes no per-project space quota on
      * the project object, so it cannot be scoped to a single project. Callers advertising
      * this as a pool's capacity in a multi-tenant (project-per-tenant) setup should be aware
      * that every pool on the cluster will report the same underlying capacity.
@@ -375,7 +375,7 @@ public class LightbitsApiClient {
         if (v == null || v.isNull()) {
             return 0L;
         }
-        // LightOS returns these as JSON strings ("326315802624"); tolerate numbers too.
+        // Lightbits returns these as JSON strings ("326315802624"); tolerate numbers too.
         try {
             return v.isTextual() ? Long.parseLong(v.asText()) : v.asLong();
         } catch (NumberFormatException e) {
@@ -442,7 +442,7 @@ public class LightbitsApiClient {
         body.put("replicaCount", replicaCount);
         body.put("projectName", project);
         body.put("compression", String.valueOf(compression)); // String "true"/"false"
-        // fixed at 512e by design: VM boot disks need 512-byte logical blocks (LightOS default is 4K)
+        // fixed at 512e by design: VM boot disks need 512-byte logical blocks (the Lightbits default is 4K)
         body.put("sectorSize", 512);
         if (qosPolicyName != null && !qosPolicyName.isBlank()) {
             // Attach QoS by policy NAME (matches lbcli --qos-policy-name and the CSI driver).
@@ -642,10 +642,12 @@ public class LightbitsApiClient {
     /**
      * Like {@link #getVolumeByName} but also returns a volume that is still {@code Deleting}:
      * a retried delete must wait for that removal instead of taking the volume for gone.
+     * The list leaves a {@code Deleting} volume out unless {@code showAll} is asked for.
      */
     public Optional<Volume> getVolumeByNameIncludingDeleting(String name) {
         Map<String, String> q = new HashMap<>();
         q.put("name", name);
+        q.put("showAll", "true");
         String resp = execute("GET", projectColl("volumes") + query(q), null);
         try {
             Volume deleting = null;
@@ -730,7 +732,7 @@ public class LightbitsApiClient {
     }
 
 
-    /** Mutations must use the project-scoped route (trial finding F2). */
+    /** Mutations must use the project-scoped route. */
     public void resizeVolume(String uuid, long newSizeBytes) {
         Volume before = getVolume(uuid).orElseThrow(() -> new LightbitsApiException(Kind.NOT_FOUND, 404,
                 "volume " + uuid + " not found on the cluster"));
@@ -882,7 +884,7 @@ public class LightbitsApiClient {
         boolean createdHere = true;
         try {
             // Snapshots live under the project-scoped collection; the non-scoped
-            // /api/v2/snapshots route does not exist on LightOS (404).
+            // /api/v2/snapshots route does not exist on Lightbits (404).
             created = parse(execute("POST", projectColl("snapshots"), body.toString()), Snapshot.class);
         } catch (LightbitsApiException e) {
             if (e.getKind() == Kind.CONFLICT || outcomeUnknown(e)) {
@@ -1006,13 +1008,13 @@ public class LightbitsApiClient {
                                            boolean compression, String qosPolicyName, VolumeExtras extras) {
         ObjectNode body = mapper.createObjectNode();
         body.put("name", name);
-        // LightOS requires an explicit size even when cloning; it must be >= the snapshot size.
+        // Lightbits requires an explicit size even when cloning; it must be >= the snapshot size.
         body.put("size", String.valueOf(sizeBytes));
         body.put("projectName", project);
         body.put("replicaCount", replicaCount);
         body.put("sourceSnapshotUUID", snapshotUuid);
         body.put("compression", String.valueOf(compression)); // "true"/"false"
-        // fixed at 512e by design: VM boot disks need 512-byte logical blocks (LightOS default is 4K)
+        // fixed at 512e by design: VM boot disks need 512-byte logical blocks (the Lightbits default is 4K)
         body.put("sectorSize", 512);
         if (qosPolicyName != null && !qosPolicyName.isBlank()) {
             body.put("qosPolicyName", qosPolicyName);

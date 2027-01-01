@@ -161,7 +161,7 @@ class LightbitsApiClientTest {
 
     @Test
     void createVolumeSendsMandatoryProjectName() {
-        // trial finding F1: projectName is mandatory — assert we always send it
+        // projectName is mandatory — assert we always send it
         wm.stubFor(post(urlEqualTo(VOLUMES))
                 .withRequestBody(matchingJsonPath("$.projectName", equalTo(PROJECT)))
                 .willReturn(aResponse().withStatus(200).withBody(volumeJson("Creating"))));
@@ -173,7 +173,7 @@ class LightbitsApiClientTest {
 
     @Test
     void deleteUsesProjectScopedRoute() {
-        // trial finding F2: DELETE must use /api/v2/projects/{p}/volumes/{uuid}
+        // DELETE must use /api/v2/projects/{p}/volumes/{uuid}
         wm.stubFor(delete(urlEqualTo("/api/v2/projects/default/volumes/" + VOL_UUID))
                 .willReturn(aResponse().withStatus(200).withBody("{}")));
         assertTrue(client.deleteVolume(VOL_UUID));
@@ -251,7 +251,7 @@ class LightbitsApiClientTest {
 
     @Test
     void getVolumeByNameFiltersDeletedStates() {
-        // trial finding F3: deleted volumes linger in list responses
+        // deleted volumes linger in list responses
         wm.stubFor(get(urlPathEqualTo(VOLUMES))
                 .willReturn(aResponse().withStatus(200).withBody(
                     "{\"volumes\":[" + volumeJson("Deleted") + "," + volumeJson("Available") + "]}")));
@@ -380,7 +380,7 @@ class LightbitsApiClientTest {
 
     @Test
     void getSnapshotByNameMatchesExactNameEvenWhenServerIgnoresTheFilter() {
-        // LightOS returns ALL snapshots regardless of the ?name= param — the client must
+        // Lightbits returns ALL snapshots regardless of the ?name= param — the client must
         // select by exact name, not take the first entry (regression: rollback grabbed an
         // unrelated -src snapshot).
         wm.stubFor(get(urlPathEqualTo("/api/v2/projects/default/snapshots"))
@@ -820,7 +820,10 @@ class LightbitsApiClientTest {
 
     @Test
     void lookupForDeleteStillSeesAVolumeThatIsDeleting() {
-        wm.stubFor(get(urlPathEqualTo(VOLUMES)).willReturn(aResponse().withStatus(200).withBody("{\"volumes\":[" + volumeJson("Deleting") + "]}")));
+        // as the cluster answers: a volume that is being deleted is listed only when showAll is asked for
+        wm.stubFor(get(urlPathEqualTo(VOLUMES)).willReturn(aResponse().withStatus(200).withBody("{\"volumes\":[]}")));
+        wm.stubFor(get(urlPathEqualTo(VOLUMES)).withQueryParam("showAll", equalTo("true"))
+                .willReturn(aResponse().withStatus(200).withBody("{\"volumes\":[" + volumeJson("Deleting") + "]}")));
         assertTrue(client.getVolumeByName("cs-abc").isEmpty());
         Volume v = client.getVolumeByNameIncludingDeleting("cs-abc").orElseThrow();
         assertTrue(v.isDeletedOrDeleting());

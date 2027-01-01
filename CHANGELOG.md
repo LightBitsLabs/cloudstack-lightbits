@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Fixed
+- A delete that is tried again while a clone is still being removed on the cluster now waits
+  for that removal before it deletes the clone's source snapshot. The lookup did not ask the
+  cluster for volumes that are being deleted, so it could take the clone for gone too early.
 - Template deploy: the plugin now waits for the removal of the placeholder volume before it
   requests the clone under the same name; the cluster refuses a create that reuses the name of
   a volume still being deleted.

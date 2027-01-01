@@ -149,7 +149,7 @@ public class LightbitsPoolConfig {
 
         String project = uri.getPath() == null ? "" : uri.getPath().replaceAll("^/+", "").replaceAll("/+$", "");
         if (project.isBlank()) {
-            // trial finding F1: projectName is mandatory for every volume op
+            // projectName is mandatory for every volume op
             throw new IllegalArgumentException("Lightbits pool URL must include a project path segment "
                     + "(e.g. lightbits://host/my-project): the cluster requires a project for all volume operations");
         }
@@ -375,7 +375,7 @@ public class LightbitsPoolConfig {
     }
 
     /**
-     * CloudStack storage_pool_details.value is varchar(255), but a LightOS JWT (~570 chars,
+     * CloudStack storage_pool_details.value is varchar(255), but a Lightbits JWT (~570 chars,
      * longer once encrypted) does not fit. Store long values chunked across rows:
      * {@code base}={count}, {@code base.0}, {@code base.1}, ... each <= CHUNK chars.
      */

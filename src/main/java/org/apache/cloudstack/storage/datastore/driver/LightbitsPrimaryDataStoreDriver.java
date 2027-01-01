@@ -602,10 +602,10 @@ public class LightbitsPrimaryDataStoreDriver implements PrimaryDataStoreDriver {
         org.apache.cloudstack.storage.datastore.client.model.Volume created;
         long size;
         try {
-            // Clone at the larger of the requested volume size and the source image size; LightOS
+            // Clone at the larger of the requested volume size and the source image size; Lightbits
             // requires an explicit size and rejects a clone smaller than its source.
             size = Math.max(destVol.getSize() != null ? destVol.getSize() : 0L, srcSize);
-            // LightOS requires a clone's replicaCount to EQUAL its source's (and replicaCount is
+            // Lightbits requires a clone's replicaCount to EQUAL its source's (and replicaCount is
             // immutable after create), so clones always inherit the source's replica factor. If
             // the offering asks for a different lightbitsReplicas, warn — don't fail the deploy.
             int replicas = srcReplicas > 0 ? srcReplicas : cfg.getReplicaCount();
@@ -1044,7 +1044,7 @@ public class LightbitsPrimaryDataStoreDriver implements PrimaryDataStoreDriver {
     public Pair<Long, Long> getStorageStats(StoragePool storagePool) {
         // Pair<capacity, used>, both scaled by the pool's replica factor: raw physical bytes
         // across nodes / replicaCount = logical bytes this pool can provision. Values are
-        // CLUSTER-wide (LightOS has no per-project space quota), so pools sharing a cluster
+        // CLUSTER-wide (Lightbits has no per-project space quota), so pools sharing a cluster
         // all report the same underlying capacity — a known, documented double-count.
         try {
             long poolId = storagePool.getId();
@@ -1213,8 +1213,8 @@ public class LightbitsPrimaryDataStoreDriver implements PrimaryDataStoreDriver {
 
     @Override
     public boolean canHostAccessStoragePool(Host host, StoragePool pool) {
-        // Any KVM host with NVMe/TCP reachability can access the pool; real per-host
-        // reachability checks arrive with the M2 agent adaptor.
+        // Any KVM host with NVMe/TCP reachability can access the pool; whether this host
+        // reaches it shows when the host connects to the pool.
         return true;
     }
 

@@ -60,7 +60,7 @@ class LightbitsPoolConfigTest {
 
     @Test
     void rejectsMissingProject() {
-        // trial finding F1: without a project the cluster rejects every volume op,
+        // without a project the cluster rejects every volume op,
         // so we refuse to create a half-formed pool
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> LightbitsPoolConfig.fromUrl("lightbits://host", "jwt"));
@@ -119,7 +119,7 @@ class LightbitsPoolConfigTest {
 
     @Test
     void chunkedValueRoundTripsForLongJwt() {
-        // a real LightOS JWT is ~570 chars; encrypted, longer — must survive the
+        // a real Lightbits JWT is ~570 chars; encrypted, longer — must survive the
         // varchar(255) detail column by chunking
         StringBuilder jwt = new StringBuilder();
         for (int i = 0; i < 800; i++) {

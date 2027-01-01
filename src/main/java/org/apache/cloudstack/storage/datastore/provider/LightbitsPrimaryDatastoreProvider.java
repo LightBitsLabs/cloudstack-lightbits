@@ -75,7 +75,7 @@ public class LightbitsPrimaryDatastoreProvider implements PrimaryDataStoreProvid
     @Override
     public boolean configure(Map<String, Object> params) {
         // Eagerly initialize (idempotent with the lazy getters). ComponentContext.inject
-        // wires @Inject fields — the standard out-of-tree pattern (SolidFire/Linstor/ScaleIO).
+        // wires @Inject fields — the pattern of the other storage providers (SolidFire/Linstor/ScaleIO).
         getDataStoreLifeCycle();
         getDataStoreDriver();
         getHostListener();
