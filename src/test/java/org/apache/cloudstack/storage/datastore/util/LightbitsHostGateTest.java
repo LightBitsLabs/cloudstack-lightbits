@@ -88,10 +88,10 @@ class LightbitsHostGateTest {
         });
         grant.start();
         assertTrue(grantInside.await(5, TimeUnit.SECONDS));
-        Thread removal = new Thread(() -> {
-            removalStarted.countDown();
-            LightbitsHostGate.removal(HOST, () -> removing.add(HOST), locker, () -> acl.remove("nqn-host"));
-        });
+        Thread removal = new Thread(() -> LightbitsHostGate.removal(HOST, () -> {
+            removing.add(HOST);
+            removalStarted.countDown();   // only once the mark is set: the grant must not finish before it
+        }, locker, () -> acl.remove("nqn-host")));
         removal.start();
         grant.join(10_000);
         removal.join(10_000);
@@ -106,6 +106,20 @@ class LightbitsHostGateTest {
                 () -> LightbitsHostGate.grant(HOST, removing::contains, locker, () -> acl.add("nqn-host"), () -> acl.remove("nqn-host")));
         assertTrue(e.getMessage().contains("being removed"));
         assertFalse(acl.contains("nqn-host"));
+    }
+
+    @Test
+    void aGrantWhoseWriteFailsAfterItWasAppliedStillTakesARemovedHostOut() {
+        Set<Long> removing = new HashSet<>();
+        Set<String> acl = new HashSet<>();
+        RuntimeException failure = assertThrows(RuntimeException.class,
+                () -> LightbitsHostGate.grant(HOST, removing::contains, inProcess(), () -> {
+                    acl.add("nqn-host");      // the cluster applied the write
+                    removing.add(HOST);       // the removal starts and sweeps before the write returns
+                    throw new IllegalStateException("the wait for the volume failed");
+                }, () -> acl.remove("nqn-host")));
+        assertTrue(failure.getMessage().contains("the wait for the volume failed"));
+        assertFalse(acl.contains("nqn-host"), "no ACL keeps the removed host");
     }
 
     @Test
@@ -284,6 +298,7 @@ class LightbitsHostGateTest {
         details.clear();                                          // then CloudStack deletes the details
         removed.countDown();
         registration.join(5000);
+        assertFalse(registration.isAlive(), "the registration must have finished, or its check was never exercised");
         assertTrue(trusted.isEmpty(), "the removed host does not stay trusted");
     }
 

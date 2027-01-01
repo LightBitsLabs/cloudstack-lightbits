@@ -36,6 +36,15 @@ what was known at each release.
   one node of three cut off, an attach took up to about 15 seconds longer and a live migration
   about 22 seconds instead of 4 to 6. No operation failed, and the times return to normal once
   the node is back.
+- **No volume migration between a Lightbits pool and another pool.** Moving a volume into a
+  Lightbits pool, out of one, or between two Lightbits pools (`migrateVolume`, or
+  `migrateVirtualMachineWithVolume` with a volume mapped to another pool) is not supported.
+  CloudStack refuses some of these moves itself; the others fail. Do not start them: a failed
+  move of a running VM's disk into a Lightbits pool can leave a volume on the cluster and a
+  CloudStack volume record in the `Migrating` state. To move data, copy it inside the guest
+  to a new volume on the target pool. Live migration of a VM between hosts, with its volumes
+  staying on their Lightbits pool, is supported. Volume migration to and from Lightbits pools
+  is considered as a future capability.
 - **Volume statistics pause for a minute after a failed read.** If the Lightbits API does not
   answer, the plugin stops reading that pool's statistics for 60 seconds and reports the last
   figures; a volume with no earlier figure reports an error for that round. Running VMs and
@@ -64,6 +73,11 @@ Read INSTALL.md ("In-band authentication") before turning on enforcement on the 
 - **Existing trusted hosts keep their settings.** A host that was already a trusted host with
   `authRequired=false` keeps it (the management log names it); the cluster admin sets
   `--auth-required=true` when the rollout is done.
+- **One host NQN per host.** Every KVM host must have its own `/etc/nvme/hostnqn`. Hosts
+  installed from the same image can share one; the cluster keeps one key per host NQN, so the
+  host that registers last replaces the other's key, and the other host is refused at its next
+  reconnect. Give each such host its own NQN (`nvme gen-hostnqn > /etc/nvme/hostnqn`) before
+  adding it to CloudStack.
 - **The host NQN must match.** A host whose `/etc/nvme/hostnqn` no longer matches the NQN
   CloudStack keeps for it is not registered, and the pool reports it not ready, until the two
   are reconciled.
@@ -155,9 +169,25 @@ the database failing during a host removal), and none affects the data of volume
 - **Symptom:** a removed host is still in the volumes' access lists or in the cluster's trusted
   hosts, and the management log reports a pending revocation that could not be saved.
 - **When it can happen:** if the database fails while the host is being removed and the
-  management server handling the removal is then lost as well.
+  management server handling the removal is then lost as well, or restarts and cannot read
+  the local copy it keeps of such revocations
+  (`/var/lib/cloudstack/lightbits/pending-revocations`).
 - **Workaround:** keep the removed machine fenced and remove its access by hand (INSTALL.md,
   "Removing a host").
+
+### A removed host is still trusted or still in an access list after a removal that overlapped its own operations
+
+- **Symptom:** after a host is removed from CloudStack, the cluster still lists it as a trusted
+  host of the project, or one volume's host access list still names its NQN.
+- **When it can happen:** in two narrow cases. A host is removed while its very first connect
+  to the pool is still waiting for the agent's answer, so the removal does not yet know the
+  host's NQN. Or a volume attach for the host runs for more than ten minutes because the
+  Lightbits API keeps timing out, the removal goes ahead without it, and the attach then
+  cannot take its own entry out again.
+- **Impact:** the removed machine is still allowed to connect, to the volume concerned or, with
+  in-band authentication, with its key.
+- **Workaround:** after removing a host, check the cluster and remove what is left by hand
+  (INSTALL.md, "Removing a host"). Keep the removed machine fenced until then.
 
 ### A pool keeps an older key after an agent failure during key rotation
 
@@ -165,6 +195,16 @@ the database failing during a host removal), and none affects the data of volume
 - **When it can happen:** if the agent fails during a key rotation of another pool of the same
   cluster and project, on a host that connected the pool before the cluster's identity could be
   read.
+- **Workaround:** reconnect the host (maintenance, cancel maintenance, reconnect).
+
+### A host uses its host-wide keys after two connects at the same moment
+
+- **Symptom:** a host of an in-band pool authenticates with its host-wide keys and not with
+  the keys it holds for that pool's cluster; with enforcement on, a reconnect of a path can be
+  refused.
+- **When it can happen:** if the same host connects to the pool twice at almost the same
+  moment and the first of the two could not read the cluster's identity from the Lightbits
+  API.
 - **Workaround:** reconnect the host (maintenance, cancel maintenance, reconnect).
 
 ### Short waits that defer work to the next host connect

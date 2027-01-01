@@ -175,8 +175,12 @@ public final class LightbitsRevocations {
                     java.nio.file.attribute.PosixFilePermissions.asFileAttribute(java.nio.file.attribute.PosixFilePermissions.fromString("rwx------")));
             java.nio.file.Path tmp = java.nio.file.Files.createTempFile(dir, "pending-revocations", ".tmp",
                     java.nio.file.attribute.PosixFilePermissions.asFileAttribute(java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")));
-            java.nio.file.Files.write(tmp, b.toString().getBytes(StandardCharsets.UTF_8));
-            java.nio.file.Files.move(tmp, f, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            try {
+                java.nio.file.Files.write(tmp, b.toString().getBytes(StandardCharsets.UTF_8));
+                java.nio.file.Files.move(tmp, f, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                java.nio.file.Files.deleteIfExists(tmp);   // gone after a move; left behind only by a failure
+            }
             return true;
         } catch (java.io.IOException | RuntimeException e) {
             LOG.error("Lightbits: could not write the pending revocations to {}: {}", f, e.getMessage());

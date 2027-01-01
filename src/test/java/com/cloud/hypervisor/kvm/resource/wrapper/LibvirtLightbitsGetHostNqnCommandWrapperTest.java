@@ -92,10 +92,12 @@ class LibvirtLightbitsGetHostNqnCommandWrapperTest {
 
     @Test
     void rejectsGarbageNqn() {
-        LightbitsGetHostNqnAnswer answer = execute(wrapper("command not found"));
+        LibvirtLightbitsGetHostNqnCommandWrapper w = wrapper("command not found");
+        LightbitsGetHostNqnAnswer answer = execute(w);
         assertFalse(answer.getResult());
         assertNull(answer.getHostNqn());
         assertTrue(answer.getDetails().contains("unexpected host NQN"));
+        assertFalse(Files.exists(w.hostNqnPath()), "a value that is not an NQN must not be pinned");
     }
 
     @Test

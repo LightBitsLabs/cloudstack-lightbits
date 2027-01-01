@@ -162,6 +162,20 @@ class LightbitsStorageAdaptorTest {
     }
 
     @Test
+    void aPoolRegisteredAgainWithOtherDetailsIsLookedUpAtOnce() {
+        noEndpointAnswers();
+        sys.connectTakes = LightbitsStorageAdaptor.LOOKUP_CONNECT_TIMEOUT_MILLIS;
+        assertThrows(CloudRuntimeException.class, () -> adaptor.getPhysicalDisk(VOL, poolA));
+        assertEquals(1, sys.connects("10.0.0.1"));
+
+        // the endpoint is corrected a few seconds later, well inside the first backoff
+        sys.now += 3_000;
+        KVMStoragePool corrected = pool(POOL_A, "10.0.0.2");
+        assertThrows(CloudRuntimeException.class, () -> adaptor.getPhysicalDisk(VOL, corrected));
+        assertEquals(1, sys.connects("10.0.0.2"), "the backoff of the old details must not hold back the new ones");
+    }
+
+    @Test
     void lookupConnectGivesAnEndpointTheShortTimeout() {
         adaptor.getPhysicalDisk(VOL, poolA);
         assertEquals(List.of(LightbitsStorageAdaptor.LOOKUP_CONNECT_TIMEOUT_MILLIS), sys.connectTimeouts);

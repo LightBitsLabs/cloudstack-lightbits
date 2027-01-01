@@ -180,8 +180,8 @@ public class LightbitsPoolConfig {
         // project-scoped token) and dividing by the pool's replica count. See
         // LightbitsApiClient.nodeCapacity() and the lifecycle/driver stats path.
         LightbitsPoolConfig cfg = new LightbitsPoolConfig(host, port, project, replicas, compression, qos, jwt, environment,
-                parseEndpoints(decode(q.get("endpoints")), port), parseFingerprints(decode(q.get("fingerprint"))));
-        cfg.nvmeDiscovery = List.copyOf(parseEndpoints(decode(q.get("discovery")), DISCOVERY_PORT));
+                parseEndpoints(q.get("endpoints"), port), parseFingerprints(q.get("fingerprint")));
+        cfg.nvmeDiscovery = List.copyOf(parseEndpoints(q.get("discovery"), DISCOVERY_PORT));
         cfg.qosFromIops = parseStrictBoolean(KEY_QOS_FROM_IOPS, q.get(KEY_QOS_FROM_IOPS));
         cfg.ipAcl = parseStrictBoolean(KEY_IP_ACL, q.get(KEY_IP_ACL));
         cfg.inbandAuth = parseStrictBoolean(KEY_INBAND_AUTH, q.get(KEY_INBAND_AUTH));
@@ -262,7 +262,8 @@ public class LightbitsPoolConfig {
     }
 
     private static String decode(String v) {
-        return v == null ? null : java.net.URLDecoder.decode(v, java.nio.charset.StandardCharsets.UTF_8);
+        // percent-decoding only: a literal '+' stays a '+', it is not a form-encoded space
+        return v == null ? null : java.net.URLDecoder.decode(v.replace("+", "%2B"), java.nio.charset.StandardCharsets.UTF_8);
     }
 
     /** Rebuild config from a persisted details map (JWT already decrypted by the caller). */
@@ -409,7 +410,7 @@ public class LightbitsPoolConfig {
         for (String pair : raw.split("&")) {
             int eq = pair.indexOf('=');
             if (eq > 0) {
-                m.put(pair.substring(0, eq), pair.substring(eq + 1));
+                m.put(decode(pair.substring(0, eq)), decode(pair.substring(eq + 1)));
             }
         }
         return m;

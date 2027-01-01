@@ -50,7 +50,9 @@ public class LibvirtLightbitsGetHostNqnCommandWrapper
             String nqn = readTrimmed(hostNqnPath());
             if (nqn == null) {
                 nqn = trimToNull(runShowHostNqn());
-                if (nqn != null) {
+                // pin only a value that is an NQN: a pinned file is read first from then on, so anything
+                // else written here would be reported at every later connect until the file is removed
+                if (nqn != null && nqn.startsWith("nqn.")) {
                     pin(nqn);
                 }
             }

@@ -81,8 +81,15 @@ class LightbitsPoolConfigTest {
 
     @Test
     void rejectsMissingJwt() {
-        assertThrows(IllegalArgumentException.class,
-                () -> LightbitsPoolConfig.fromUrl("lightbits://host/proj", "  "));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> LightbitsPoolConfig.fromUrl("lightbits://host/proj?environment=cs1", "  "));
+        assertTrue(e.getMessage().toLowerCase().contains("jwt") || e.getMessage().toLowerCase().contains("token"), e.getMessage());
+    }
+
+    @Test
+    void queryValuesArePercentDecodedOnce() {
+        LightbitsPoolConfig cfg = LightbitsPoolConfig.fromUrl("lightbits://host/proj?environment=cs1&qosPolicy=gold%2Dssd", "a.b.c");
+        assertEquals("gold-ssd", cfg.getQosPolicy());
     }
 
     @Test
