@@ -36,6 +36,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Known limitations
 - Volume migration into a Lightbits pool, out of one, or between two Lightbits pools is not
   supported; it is considered as a future capability. See docs/known-limitations-and-issues.md.
+- A template cannot be created from a volume on a Lightbits pool or from a snapshot of one,
+  and a volume cannot be downloaded: CloudStack cannot copy a disk from a Lightbits pool to
+  secondary storage. It is considered as a future capability. See
+  docs/known-limitations-and-issues.md.
 - Every KVM host needs its own host NQN: with in-band authentication, hosts that share one
   replace each other's key. See docs/known-limitations-and-issues.md.
 - In-band authentication on a cluster in explicit-allow mode: a host with no volume of the pool

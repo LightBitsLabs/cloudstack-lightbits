@@ -45,6 +45,16 @@ what was known at each release.
   to a new volume on the target pool. Live migration of a VM between hosts, with its volumes
   staying on their Lightbits pool, is supported. Volume migration to and from Lightbits pools
   is considered as a future capability.
+- **No template from a volume or a snapshot, and no volume download.** Creating a template
+  from a volume on a Lightbits pool or from a snapshot of one (`createTemplate`), and
+  downloading a volume (`extractVolume`), are not supported: CloudStack cannot copy a disk
+  from a Lightbits pool to secondary storage, and these calls fail. Do not start them: a
+  failed template from a snapshot can leave that snapshot in a state in which CloudStack
+  does not delete it. Snapshots themselves, reverting to one and creating a volume from
+  one are supported and stay on the Lightbits cluster. To reuse a disk image, create a
+  volume from a snapshot; to take data out of a pool, copy it inside the guest. Like
+  volume migration, copying from a Lightbits pool to secondary storage is considered as a
+  future capability.
 - **Volume statistics pause for a minute after a failed read.** If the Lightbits API does not
   answer, the plugin stops reading that pool's statistics for 60 seconds and reports the last
   figures; a volume with no earlier figure reports an error for that round. Running VMs and
